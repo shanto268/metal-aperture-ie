@@ -221,9 +221,16 @@ def test_asymptote_matches_the_exact_impedance_at_high_kt():
         relative = np.abs(exact[:, :, high]-asymptote[:, :, high])/np.abs(
             exact[:, :, high])
         assert relative.max() < bound
-    # The half-space asymptote of the single plane misses the gap images:
-    # it is off by order one for kappa d < 1.
-    low = modes.kappa*gap < 0.3
+    # The half-space asymptote of the single plane misses the gap images.
+    # Where the far walls no longer matter (kappa h >= 8) but the gap is
+    # still thin (kappa d < 0.3), the scalar part is the half-space value
+    # times (1 + K2 t)/(1 - q t): off by 12 % or more.
+    window = (modes.kappa*chip >= 8) & (modes.kappa*gap < 0.3)
+    assert window.sum() > 20
     half_space = modes.kappa/(1j*2*np.pi*frequency*EPS0*(SILICON+1))
-    scalar = Z_TM[0, 0]-Z_TE[0, 0]
-    assert np.abs(scalar[low]/half_space[low]-1).min() > 0.5
+    ratio = (Z_TM[0, 0]-Z_TE[0, 0])[window]/half_space[window]
+    K = (1-SILICON)/(1+SILICON)
+    decay = np.exp(-2*modes.kappa[window]*gap)
+    predicted = (1+K*decay)/(1-K**2*decay)
+    np.testing.assert_allclose(ratio, predicted, rtol=1e-3)
+    assert np.abs(predicted-1).min() > 0.12

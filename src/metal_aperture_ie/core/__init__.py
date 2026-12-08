@@ -7,6 +7,8 @@ from .cavity import (CavityModes, Layer, LayeredBackground, ModalBackground,
                      modal_admittance_remainder, modal_impedance,
                      modal_impedance_remainder, prepare_modal_background)
 from .constants import DEFAULT_MODE_CUTOFF, EPS0, MU0
+from .gap_static import (GapImages, gap_image_series, layered_asymptote,
+                         screened_spectrum)
 from .planes import (PlaneModal, PlaneStack, plane_impedance,
                      prepare_plane_modal)
 from .excitation import (LumpedBranch, branch_incidence,
@@ -57,4 +59,5 @@ __all__ = ['MetalPrepared', 'MetalSolution', 'assemble_metal_system',
            'read_stl', 'PlaneModal', 'PlaneStack', 'plane_impedance',
            'prepare_plane_modal', 'MetalPlanesPrepared',
            'MetalPlanesSolution', 'assemble_metal_planes_system',
-           'prepare_metal_planes', 'solve_metal_planes']
+           'prepare_metal_planes', 'solve_metal_planes', 'GapImages',
+           'gap_image_series', 'layered_asymptote', 'screened_spectrum']
