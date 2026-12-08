@@ -145,8 +145,8 @@ def capacitance_matrix(box, layers, conductors, grounded=(), far_size=None,
     if direct:
         solve = spla.splu(A).solve
     else:
-        # Incomplete factorization without pivoting, so that it stays
-        # close to symmetric and serves the conjugate gradients.
+        # Incomplete factorization as preconditioner. Its dropping breaks
+        # the symmetry, so GMRES rather than conjugate gradients.
         ilu = spla.spilu(A, drop_tol=1e-5, fill_factor=30,
                          permc_spec='MMD_AT_PLUS_A', diag_pivot_thresh=0.0,
                          options=dict(SymmetricMode=True))
@@ -163,11 +163,12 @@ def capacitance_matrix(box, layers, conductors, grounded=(), far_size=None,
 
             def callback(_):
                 count[0] += 1
-            solution, flag = spla.cg(A, right, rtol=tolerance,
-                                     M=preconditioner, maxiter=2000,
-                                     callback=callback)
+            solution, flag = spla.gmres(A, right, rtol=tolerance,
+                                        M=preconditioner, restart=80,
+                                        maxiter=10, callback=callback,
+                                        callback_type='pr_norm')
             if flag != 0:
-                raise RuntimeError('capacitance_matrix: CG stopped '
+                raise RuntimeError('capacitance_matrix: GMRES stopped '
                                    f'({flag}).')
             iterations.append(count[0])
         residual = np.linalg.norm(A @ solution-right)/np.linalg.norm(right)

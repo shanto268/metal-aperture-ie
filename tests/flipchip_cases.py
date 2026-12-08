@@ -228,3 +228,143 @@ class OverlapCapacitor:
         z1, z2 = self.z_planes
         return ([[self.lower_plate+(z1,)], [self.upper_plate+(z2,)]],
                 [[self.lower_ground+(z1,)], [self.upper_ground+(z2,)]])
+
+
+def cells_mesh(xs, ys, keep, z, wall_box=None):
+    """TriMesh of the cells of the tensor grid xs x ys whose centre
+    (x, y) satisfies keep(x, y); alternating diagonals."""
+    index = {}
+    nodes, faces = [], []
+
+    def node(i, j):
+        if (i, j) not in index:
+            index[(i, j)] = len(nodes)
+            nodes.append((xs[i], ys[j], z))
+        return index[(i, j)]
+
+    for i in range(len(xs)-1):
+        for j in range(len(ys)-1):
+            if not keep(0.5*(xs[i]+xs[i+1]), 0.5*(ys[j]+ys[j+1])):
+                continue
+            a, b = node(i, j), node(i+1, j)
+            c, d = node(i+1, j+1), node(i, j+1)
+            if (i+j) % 2 == 0:
+                faces += [(a, b, c), (a, c, d)]
+            else:
+                faces += [(a, b, d), (b, c, d)]
+    return ie.build_tri_mesh(np.array(nodes), np.array(faces)+1,
+                             wall_box=wall_box)
+
+
+def graded_lines(start, stop, fine, coarse, ratio=2.0):
+    """Lines from start to stop: cells of size fine at start that grow by
+    ratio up to coarse, then equal cells."""
+    lines, size = [start], fine
+    sign = np.sign(stop-start)
+    while abs(stop-lines[-1]) > 1.5*size:
+        lines.append(lines[-1]+sign*size)
+        size = min(coarse, ratio*size)
+    count = max(1, round(abs(stop-lines[-1])/size))
+    lines += list(np.linspace(lines[-1], stop, count+1)[1:])
+    return np.array(lines)
+
+
+class CoveredCPW:
+    """Coplanar waveguide on the lower chip under the ground plane of the
+    upper chip (flip-chip covered line).
+
+    Lower plane: a strip of the given length along x, slots around it,
+    ground everywhere else (in contact with the four walls). Upper plane:
+    metal over the whole cross-section. Branches 'near' and 'far' join
+    the ground to the two ends of the strip across the end gaps.
+
+    The box is longer than the strip by margin at each end. With the
+    default (two cells: one of ground, one of gap) the line runs from
+    wall to wall and the return current of the upper plane closes
+    through the end walls next to the ports. With a strip that ends far
+    from the walls it has to turn towards the side walls instead, and
+    the ends are felt over a distance of width/pi along the line.
+    """
+    ports = ('near', 'far')
+
+    def __init__(self, length, gap=10*UM, strip=12*UM, slot=6*UM,
+                 width=160*UM, chips=(60*UM, 30*UM),
+                 eps=(SILICON, 1.0, SILICON), cell_x=12*UM, strip_cells=4,
+                 coarse=20*UM, margin=None, edge=None):
+        margin = 2*cell_x if margin is None else margin
+        box = (length+2*margin, width)
+        self.length, self.gap, self.strip, self.slot = length, gap, strip, slot
+        self.box, self.chips, self.eps = box, chips, eps
+        self.cell_x, self.strip_cells, self.coarse = cell_x, strip_cells, coarse
+        # Cells of size edge at the four edges of the slots, doubling
+        # away from them (default: uniform cells strip/strip_cells).
+        self.edge = edge
+        z1 = chips[0]
+        z2 = z1+gap
+        self.z_planes = (z1, z2)
+        self.layers = ((0.0, z1, eps[0]), (z1, z2, eps[1]),
+                       (z2, z2+chips[1], eps[2]))
+        self.stack = ie.PlaneStack(
+            dim_x=box[0], dim_y=box[1], dim_z=z2+chips[1],
+            z_planes=self.z_planes,
+            layers=[ie.Layer(*layer, label) for layer, label in zip(
+                self.layers, ('lower chip', 'gap', 'upper chip'))])
+        centre = 0.5*box[1]
+        self.y_strip = (centre-0.5*strip, centre+0.5*strip)
+        self.y_ground = (self.y_strip[0]-slot, self.y_strip[1]+slot)
+        self.x_strip = (0.5*(box[0]-length), 0.5*(box[0]+length))
+
+    def _lines(self):
+        a, b = self.box
+        xs = np.linspace(0.0, a, round(a/self.cell_x)+1)
+        fine = self.strip/self.strip_cells
+        slot_cells = max(1, round(self.slot/fine))
+        slot_low = np.linspace(self.y_ground[0], self.y_strip[0],
+                               slot_cells+1)[1:]
+        strip = np.linspace(*self.y_strip, self.strip_cells+1)[1:]
+        slot_high = np.linspace(self.y_strip[1], self.y_ground[1],
+                                slot_cells+1)[1:-1]
+        if self.edge is not None:
+            centre = 0.5*b
+            half = graded_lines(self.y_strip[0], centre, self.edge, fine)
+            strip = np.concatenate([half[1:], (2*centre-half[::-1])[1:]])
+            fine = self.edge
+        left = graded_lines(self.y_ground[0], 0.0, fine, self.coarse)[::-1]
+        right = graded_lines(self.y_ground[1], b, fine, self.coarse)
+        ys = np.concatenate([left, slot_low, strip, slot_high, right])
+        return xs, ys
+
+    def meshes(self):
+        xs, ys = self._lines()
+        x0, x1 = self.x_strip
+        end = self.cell_x
+
+        def lower(x, y):
+            in_window = (x0-end < x < x1+end
+                         and self.y_ground[0] < y < self.y_ground[1])
+            on_strip = (x0 < x < x1
+                        and self.y_strip[0] < y < self.y_strip[1])
+            return on_strip or not in_window
+        return [cells_mesh(xs, ys, lower, self.z_planes[0],
+                           wall_box=self.box),
+                cells_mesh(xs, ys, lambda x, y: True, self.z_planes[1],
+                           wall_box=self.box)]
+
+    def branches(self):
+        z1 = self.z_planes[0]
+        y = 0.5*self.box[1]
+        x0, x1 = self.x_strip
+        end = self.cell_x
+        return [ie.LumpedBranch('near', (x0-end, y, z1), (x0, y, z1),
+                                source_voltage=1.0, role='feed'),
+                ie.LumpedBranch('far', (x1+end, y, z1), (x1, y, z1),
+                                role='feed')]
+
+    def section(self):
+        """(width, layers up to the upper ground, strip, grounds) of the
+        cross-section for the two-dimensional references."""
+        z1 = self.z_planes[0]
+        return (self.box[1], self.layers[:2],
+                [[self.y_strip+(z1,)]],
+                [[(0.0, self.y_ground[0], z1),
+                  (self.y_ground[1], self.box[1], z1)]])
