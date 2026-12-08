@@ -92,3 +92,45 @@ class MiniFlipChip:
                 ie.LumpedBranch('top', (140*UM, y-2*UM, self.z_top),
                                 (160*UM, y-2*UM, self.z_top), R=50.0,
                                 role='load')]
+
+
+class TinyFlipChip:
+    """Two planes with non-matching grids in a 60 x 50 um box, small
+    enough for brute-force modal sums that converge across the gap.
+
+    Lower plane: pad A in contact with the wall x = 0, pad B, and the
+    source branch 'feed' between them. Upper plane: pads C and D on a
+    different grid and the 50 ohm branch 'top'.
+    """
+    box = (60*UM, 50*UM)
+    chip = 30*UM
+    lower_pads = ((0.0, 20*UM, 15*UM, 35*UM), (30*UM, 50*UM, 15*UM, 35*UM))
+    upper_pads = ((8*UM, 27*UM, 8*UM, 42*UM), (33*UM, 52*UM, 8*UM, 42*UM))
+
+    def __init__(self, gap=10*UM, eps_below=SILICON, eps_gap=1.0,
+                 eps_above=SILICON, lower_step=10*UM, upper_step=6.5*UM):
+        self.gap = gap
+        self.lower_step, self.upper_step = lower_step, upper_step
+        z1, z2 = self.chip, self.chip+gap
+        self.z_planes = (z1, z2)
+        self.eps = (eps_below, eps_gap, eps_above)
+        self.stack = ie.PlaneStack(
+            dim_x=self.box[0], dim_y=self.box[1], dim_z=z2+self.chip,
+            z_planes=self.z_planes,
+            layers=[ie.Layer(0.0, z1, eps_below, 'lower chip'),
+                    ie.Layer(z1, z2, eps_gap, 'gap'),
+                    ie.Layer(z2, z2+self.chip, eps_above, 'upper chip')])
+
+    def meshes(self):
+        return [pads_mesh(self.lower_pads, self.z_planes[0], self.lower_step,
+                          wall_box=self.box),
+                pads_mesh(self.upper_pads, self.z_planes[1],
+                          self.upper_step)]
+
+    def branches(self):
+        z1, z2 = self.z_planes
+        return [ie.LumpedBranch('feed', (20*UM, 25*UM, z1),
+                                (30*UM, 25*UM, z1), source_voltage=1.0,
+                                role='feed'),
+                ie.LumpedBranch('top', (27*UM, 25*UM, z2),
+                                (33*UM, 25*UM, z2), R=50.0, role='load')]
