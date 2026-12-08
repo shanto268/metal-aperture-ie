@@ -109,3 +109,72 @@ def l_tri_num_an(NN, EP, eps, num_threads):
     EP[3] = 0 for a half-RWG, i.e. a single triangle)."""
     return _fortran.L_tri_num_an(NN, _one_based_ids(EP, 'EP'),
                                  _check_num_threads(num_threads), float(eps))
+
+
+#: Defaults of offset_face_moments. Pairs farther apart than
+#: OFFSET_FAR_FACTOR sizes use the 7-by-7 point rule (relative error below
+#: 1e-8 there). Nearer pairs: analytic inner integral, outer sub-triangles
+#: no larger than OFFSET_REFINEMENT times their distance to the edges of
+#: the inner triangle (error below 1e-8 of the parallel-plate term
+#: 2 pi zeta A). Coplanar pairs (zeta = 0) are refined
+#: OFFSET_COPLANAR_DEPTH times at most, which sets their accuracy (self
+#: term: 1.5e-6 at depth 6, 16 times less per two levels).
+OFFSET_FAR_FACTOR = 4.0
+OFFSET_REFINEMENT = 0.5
+OFFSET_MAX_DEPTH = 24
+OFFSET_COPLANAR_DEPTH = 6
+
+
+def offset_face_moments(triangles_t, triangles_s, offsets, weights,
+                        num_threads, far_factor=OFFSET_FAR_FACTOR,
+                        refinement=OFFSET_REFINEMENT,
+                        coplanar_depth=OFFSET_COPLANAR_DEPTH):
+    """Moments of 1/R between the faces of two parallel planes
+    (offset_face_moments), summed over the vertical offsets (>= 0) with
+    the (real) weights: (m00, m10, m01, m11) of shapes (n_t, n_s),
+    (n_t, n_s, 2), (n_t, n_s, 2), (n_t, n_s).
+
+    triangles_t, triangles_s: (n, 3, 2) xy of the vertices of the target
+    and source faces. m00 = int int 1/R; m10, m01: first moments about the
+    centroid of the target and of the source face; m11: of the dot
+    product of the two."""
+    tri_t = np.asfortranarray(
+        np.asarray(triangles_t, dtype=float).transpose(2, 1, 0))
+    tri_s = np.asfortranarray(
+        np.asarray(triangles_s, dtype=float).transpose(2, 1, 0))
+    offsets = np.ascontiguousarray(offsets, dtype=float).ravel()
+    weights = np.ascontiguousarray(weights, dtype=float).ravel()
+    if np.any(offsets < 0):
+        raise ValueError('InvalidOffset: the vertical offsets must be '
+                         '>= 0.')
+    num_threads = _check_num_threads(num_threads)
+    total = None
+    coplanar = offsets == 0
+    for select, depth in ((coplanar, int(coplanar_depth)),
+                          (~coplanar, OFFSET_MAX_DEPTH)):
+        if not select.any():
+            continue
+        part = _fortran.offset_face_moments(
+            tri_t, tri_s, offsets[select], weights[select],
+            float(far_factor), float(refinement), depth, num_threads)
+        total = part if total is None else tuple(
+            a+b for a, b in zip(total, part))
+    m00, m10, m01, m11 = total
+    return m00, m10.transpose(1, 2, 0), m01.transpose(1, 2, 0), m11
+
+
+def evaluate_offset_lattice_block(xy_t, xy_s, dim_x, dim_y, image_p, image_q,
+                                  image_sx, image_sy, step, direct_table,
+                                  image_table, num_threads):
+    """Radial lattice kernels between two sets of points
+    (evaluate_offset_lattice_block): (Kdd, Knd, Kdn) of shape (n_t, n_s),
+    each D(rho) of the pair plus the images weighted by sx sy, sy, sx
+    times F(rho_image). D and F: tables (2, n) of value and slope on the
+    grid step*arange(n), cubic Hermite interpolation, zero beyond."""
+    return _fortran.evaluate_offset_lattice_block(
+        np.asfortranarray(np.asarray(xy_t, dtype=float).T),
+        np.asfortranarray(np.asarray(xy_s, dtype=float).T), float(dim_x),
+        float(dim_y), image_p, image_q, image_sx, image_sy, float(step),
+        np.asfortranarray(direct_table, dtype=float),
+        np.asfortranarray(image_table, dtype=float),
+        _check_num_threads(num_threads))

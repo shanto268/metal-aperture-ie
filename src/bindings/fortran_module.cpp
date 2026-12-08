@@ -33,6 +33,17 @@ void ie_p_tri_num_an(const double* NN, const int* FP, int nFaces, int nNodes,
                      int n_thread, double* P);
 void ie_l_tri_num_an(const double* NN, const int* EP, int nEdges, int nNodes,
                      int n_thread, double eps, double* Matrix_L);
+void ie_offset_face_moments(const double* tri_t, int n_t, const double* tri_s,
+                            int n_s, const double* zeta, const double* weight,
+                            int n_off, double far_factor, double theta,
+                            int max_depth, int n_thread, double* m00,
+                            double* m10, double* m01, double* m11);
+void ie_evaluate_offset_lattice_block(
+    const double* xy_t, int n_t, const double* xy_s, int n_s, double dim_x,
+    double dim_y, const double* image_p, const double* image_q,
+    const double* image_sx, const double* image_sy, int n_images, double step,
+    const double* direct_table, int n_direct, const double* image_table,
+    int n_image, int n_threads, double* kdd, double* knd, double* kdn);
 }
 
 namespace py = pybind11;
@@ -197,6 +208,85 @@ py::array_t<double> l_tri_num_an(FArray<double> NN, FArray<int> EP,
     return L;
 }
 
+// Moments of 1/R between the faces of two parallel planes
+// (offset_kernels.F90). tri_t, tri_s: (2, 3, n) xy of the vertices.
+py::tuple offset_face_moments(FArray<double> tri_t, FArray<double> tri_s,
+                              FArray<double> zeta, FArray<double> weight,
+                              double far_factor, double theta, int max_depth,
+                              int n_threads) {
+    require(tri_t.ndim() == 3 && tri_t.shape(0) == 2 && tri_t.shape(1) == 3,
+            "tri_t must have shape (2, 3, n_t)");
+    require(tri_s.ndim() == 3 && tri_s.shape(0) == 2 && tri_s.shape(1) == 3,
+            "tri_s must have shape (2, 3, n_s)");
+    require(zeta.ndim() == 1 && weight.ndim() == 1 &&
+                zeta.size() == weight.size() && zeta.size() >= 1,
+            "zeta and weight must be vectors of the same positive length");
+    require(far_factor > 0 && theta > 0, "far_factor and theta must be > 0");
+    require(max_depth >= 0 && max_depth <= 40,
+            "max_depth must lie in [0, 40]");
+    require_threads(n_threads);
+    const py::ssize_t n_t = tri_t.shape(2);
+    const py::ssize_t n_s = tri_s.shape(2);
+    const py::ssize_t item = static_cast<py::ssize_t>(sizeof(double));
+    py::array_t<double> m00 = fortran_matrix(n_t, n_s);
+    py::array_t<double> m11 = fortran_matrix(n_t, n_s);
+    py::array_t<double> m10({py::ssize_t(2), n_t, n_s},
+                            {item, 2 * item, 2 * item * n_t});
+    py::array_t<double> m01({py::ssize_t(2), n_t, n_s},
+                            {item, 2 * item, 2 * item * n_t});
+    {
+        py::gil_scoped_release release;
+        ie_offset_face_moments(tri_t.data(), static_cast<int>(n_t),
+                               tri_s.data(), static_cast<int>(n_s),
+                               zeta.data(), weight.data(),
+                               static_cast<int>(zeta.size()), far_factor,
+                               theta, max_depth, n_threads,
+                               m00.mutable_data(), m10.mutable_data(),
+                               m01.mutable_data(), m11.mutable_data());
+    }
+    return py::make_tuple(m00, m10, m01, m11);
+}
+
+// Radial lattice kernels on point samples (offset_kernels.F90).
+py::tuple evaluate_offset_lattice_block(
+    FArray<double> xy_t, FArray<double> xy_s, double dim_x, double dim_y,
+    FArray<double> image_p, FArray<double> image_q, FArray<double> image_sx,
+    FArray<double> image_sy, double step, FArray<double> direct_table,
+    FArray<double> image_table, int n_threads) {
+    require(xy_t.ndim() == 2 && xy_t.shape(0) == 2,
+            "xy_t must have shape (2, n_t)");
+    require(xy_s.ndim() == 2 && xy_s.shape(0) == 2,
+            "xy_s must have shape (2, n_s)");
+    require(direct_table.ndim() == 2 && direct_table.shape(0) == 2 &&
+                direct_table.shape(1) >= 2,
+            "direct_table must have shape (2, n), n >= 2");
+    require(image_table.ndim() == 2 && image_table.shape(0) == 2 &&
+                image_table.shape(1) >= 2,
+            "image_table must have shape (2, n), n >= 2");
+    require(step > 0, "step must be > 0");
+    require_threads(n_threads);
+    const int n_images = static_cast<int>(image_p.size());
+    require_size(image_q, "image_q", n_images);
+    require_size(image_sx, "image_sx", n_images);
+    require_size(image_sy, "image_sy", n_images);
+    const int n_t = static_cast<int>(xy_t.shape(1));
+    const int n_s = static_cast<int>(xy_s.shape(1));
+    py::array_t<double> kdd = fortran_matrix(n_t, n_s);
+    py::array_t<double> knd = fortran_matrix(n_t, n_s);
+    py::array_t<double> kdn = fortran_matrix(n_t, n_s);
+    {
+        py::gil_scoped_release release;
+        ie_evaluate_offset_lattice_block(
+            xy_t.data(), n_t, xy_s.data(), n_s, dim_x, dim_y, image_p.data(),
+            image_q.data(), image_sx.data(), image_sy.data(), n_images, step,
+            direct_table.data(), static_cast<int>(direct_table.shape(1)),
+            image_table.data(), static_cast<int>(image_table.shape(1)),
+            n_threads, kdd.mutable_data(), knd.mutable_data(),
+            kdn.mutable_data());
+    }
+    return py::make_tuple(kdd, knd, kdn);
+}
+
 }  // namespace
 
 PYBIND11_MODULE(_fortran, m) {
@@ -227,6 +317,20 @@ PYBIND11_MODULE(_fortran, m) {
           py::arg("n_threads"), py::arg("eps"),
           "Vacuum vector-potential matrix between full RWGs and half-RWGs "
           "(EP[3] = 0) (nEdges^2).");
+    m.def("offset_face_moments", &offset_face_moments, py::arg("tri_t"),
+          py::arg("tri_s"), py::arg("zeta"), py::arg("weight"),
+          py::arg("far_factor"), py::arg("theta"), py::arg("max_depth"),
+          py::arg("n_threads"),
+          "Moments of 1/R between the faces of two parallel planes, summed "
+          "over vertical offsets: (m00, m10, m01, m11).");
+    m.def("evaluate_offset_lattice_block", &evaluate_offset_lattice_block,
+          py::arg("xy_t"), py::arg("xy_s"), py::arg("dim_x"),
+          py::arg("dim_y"), py::arg("image_p"), py::arg("image_q"),
+          py::arg("image_sx"), py::arg("image_sy"), py::arg("step"),
+          py::arg("direct_table"), py::arg("image_table"),
+          py::arg("n_threads"),
+          "Radial lattice kernels on point samples from tables: "
+          "(kdd, knd, kdn).");
     m.def("omp_max_threads", []() { return omp_get_max_threads(); },
           "omp_get_max_threads() of the OpenMP runtime linked into the "
           "kernels (set by the last kernel call).");

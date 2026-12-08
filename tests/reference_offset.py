@@ -19,6 +19,8 @@ from scipy.special import erf, erfc
 def _potential(rho, zeta):
     """H with (1/rho)(rho H')' = 1/sqrt(rho^2 + zeta^2)."""
     R = np.sqrt(rho*rho+zeta*zeta)
+    if zeta == 0.0:
+        return R
     return R-zeta*np.log(R+zeta)
 
 

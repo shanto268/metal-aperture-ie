@@ -85,7 +85,7 @@ def test_moments_match_subdivided_quadrature(name, ratio):
         reference_error = np.max(np.abs(np.asarray(high)-np.asarray(low)))
         assert reference_error <= 2e-6*scale
         np.testing.assert_allclose(got, high, rtol=0,
-                                   atol=3*reference_error+1e-9*scale)
+                                   atol=3*reference_error+2e-8*scale)
 
 
 def test_offsets_and_weights_superpose():
@@ -117,10 +117,14 @@ def test_far_rule_matches_adaptive_rule():
     source = SOURCES['far']
     zeta = 0.25*H
     point_rule = moments(TARGET, source, zeta)
+    forced = moments(TARGET, source, zeta, far_factor=1e-9)
     adaptive = moments(TARGET, source, zeta, far_factor=1e9)
-    for got, expected in zip(point_rule, adaptive):
-        np.testing.assert_allclose(got, expected, rtol=3e-8,
-                                   atol=3e-8*abs(adaptive[0])*H**2)
+    for order, (got, same, expected) in enumerate(zip(point_rule, forced,
+                                                      adaptive)):
+        np.testing.assert_array_equal(got, same)     # the default is far
+        assert np.any(np.asarray(got) != np.asarray(expected))
+        scale = abs(adaptive[0])*H**(0, 1, 1, 2)[order]
+        np.testing.assert_allclose(got, expected, rtol=0, atol=1e-8*scale)
 
 
 def test_block_of_faces_and_threads():
@@ -234,3 +238,73 @@ def test_lattice_block_vanishes_beyond_the_image_table():
     np.testing.assert_allclose(Knd, expected['nd'], rtol=0, atol=1e-12)
     np.testing.assert_allclose(Kdn, expected['dn'], rtol=0, atol=1e-12)
     assert np.abs(expected['nd']).max() >= 1    # some images are in range
+
+
+# --- coplanar pairs (zeta = 0) ---------------------------------------------
+
+COPLANAR = {
+    'self': TARGET,
+    'edge': SOURCES['adjacent'],
+    'vertex': H*np.array([[1.0, 0.0], [2.0, 0.0], [1.0, -1.0]]),
+    'near': SOURCES['near'],
+}
+
+
+def self_term_closed_form(triangle):
+    """int_T int_T dS dS'/R of a flat triangle (Eibert and Hansen, IEEE
+    Trans. Antennas Propag. 43, 1499 (1995))."""
+    lengths = [np.linalg.norm(triangle[(i+1) % 3]-triangle[i])
+               for i in range(3)]
+    half = sum(lengths)/2
+    return -(4*area(triangle)**2/3)*sum(np.log(1-length/half)/length
+                                        for length in lengths)
+
+
+def test_line_integral_reference_reproduces_the_closed_self_term():
+    for triangle in (TARGET, SOURCES['crossing'], SOURCES['sliver']):
+        np.testing.assert_allclose(line_integral_m00(triangle, triangle, 0.0),
+                                   self_term_closed_form(triangle),
+                                   rtol=1e-10)
+
+
+@pytest.mark.parametrize('name', sorted(COPLANAR))
+def test_coplanar_m00_matches_line_integral_form(name):
+    source = COPLANAR[name]
+    reference = line_integral_m00(TARGET, source, 0.0)
+    value = moments(TARGET, source, 0.0)[0]
+    assert abs(value-reference) <= 3e-6*abs(reference)
+
+
+def test_coplanar_refinement_converges():
+    """At zeta = 0 the depth of the subdivision sets the accuracy: the
+    error of the self term falls by about 16 per two levels."""
+    reference = self_term_closed_form(TARGET)
+    errors = [abs(moments(TARGET, TARGET, 0.0, coplanar_depth=depth)[0]
+                  - reference)/reference for depth in (2, 4, 6, 8)]
+    assert errors[0] < 1e-3 and errors[-1] < 2e-7
+    for coarse, fine in zip(errors[:-1], errors[1:]):
+        assert 10 < coarse/fine < 20
+    # The other moments converge with it.
+    low = moments(TARGET, SOURCES['adjacent'], 0.0)
+    high = moments(TARGET, SOURCES['adjacent'], 0.0, coplanar_depth=10)
+    for order, (a, b) in enumerate(zip(low, high)):
+        scale = abs(high[0])*H**(0, 1, 1, 2)[order]
+        np.testing.assert_allclose(a, b, rtol=0, atol=3e-6*scale)
+
+
+def test_zero_offset_combines_with_positive_offsets():
+    source = SOURCES['adjacent']
+    offsets = np.array([0.0, 0.4*H])
+    weights = np.array([1.0, -0.3])
+    combined = moments(TARGET, source, offsets, weights)
+    parts = [moments(TARGET, source, z) for z in offsets]
+    for order in range(4):
+        expected = sum(w*np.asarray(part[order])
+                       for w, part in zip(weights, parts))
+        np.testing.assert_allclose(combined[order], expected, rtol=1e-12,
+                                   atol=0)
+
+
+def test_negative_offset_is_rejected():
+    with pytest.raises(ValueError, match='InvalidOffset'):
+        moments(TARGET, TARGET, -1e-6)

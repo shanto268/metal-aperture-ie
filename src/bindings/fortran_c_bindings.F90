@@ -58,6 +58,32 @@ module ie_c_bindings
       real(c_double), intent(in) :: NN(3, nNodes), eps
       real(c_double), intent(out) :: Matrix_L(nEdges, nEdges)
     end subroutine L_tri_num_an
+    subroutine offset_face_moments(tri_t, n_t, tri_s, n_s, zeta, weight, &
+        n_off, far_factor, theta, max_depth, n_thread, m00, m10, m01, m11)
+      import :: c_int, c_double
+      integer(c_int), intent(in) :: n_t, n_s, n_off, max_depth, n_thread
+      real(c_double), intent(in) :: tri_t(2, 3, n_t), tri_s(2, 3, n_s)
+      real(c_double), intent(in) :: zeta(n_off), weight(n_off)
+      real(c_double), intent(in) :: far_factor, theta
+      real(c_double), intent(out) :: m00(n_t, n_s), m10(2, n_t, n_s)
+      real(c_double), intent(out) :: m01(2, n_t, n_s), m11(n_t, n_s)
+    end subroutine offset_face_moments
+    subroutine evaluate_offset_lattice_block(xy_t, n_t, xy_s, n_s, dim_x, &
+        dim_y, image_p, image_q, image_sx, image_sy, n_images, step, &
+        direct_table, n_direct, image_table, n_image, n_threads, kdd, knd, &
+        kdn)
+      import :: c_int, c_double
+      integer(c_int), intent(in) :: n_t, n_s, n_images, n_direct, n_image
+      integer(c_int), intent(in) :: n_threads
+      real(c_double), intent(in) :: xy_t(2, n_t), xy_s(2, n_s)
+      real(c_double), intent(in) :: dim_x, dim_y, step
+      real(c_double), intent(in) :: image_p(n_images), image_q(n_images)
+      real(c_double), intent(in) :: image_sx(n_images), image_sy(n_images)
+      real(c_double), intent(in) :: direct_table(2, n_direct)
+      real(c_double), intent(in) :: image_table(2, n_image)
+      real(c_double), intent(out) :: kdd(n_t, n_s), knd(n_t, n_s)
+      real(c_double), intent(out) :: kdn(n_t, n_s)
+    end subroutine evaluate_offset_lattice_block
   end interface
 
 contains
@@ -129,4 +155,36 @@ contains
     call L_tri_num_an(NN, EP, nEdges, nNodes, n_thread, eps, Matrix_L)
   end subroutine ie_l_tri_num_an
 
+
+  subroutine ie_offset_face_moments(tri_t, n_t, tri_s, n_s, zeta, weight, &
+      n_off, far_factor, theta, max_depth, n_thread, m00, m10, m01, m11) &
+      bind(C, name="ie_offset_face_moments")
+    integer(c_int), value, intent(in) :: n_t, n_s, n_off, max_depth, n_thread
+    real(c_double), value, intent(in) :: far_factor, theta
+    real(c_double), intent(in) :: tri_t(2, 3, n_t), tri_s(2, 3, n_s)
+    real(c_double), intent(in) :: zeta(n_off), weight(n_off)
+    real(c_double), intent(out) :: m00(n_t, n_s), m10(2, n_t, n_s)
+    real(c_double), intent(out) :: m01(2, n_t, n_s), m11(n_t, n_s)
+    call offset_face_moments(tri_t, n_t, tri_s, n_s, zeta, weight, n_off, &
+        far_factor, theta, max_depth, n_thread, m00, m10, m01, m11)
+  end subroutine ie_offset_face_moments
+
+  subroutine ie_evaluate_offset_lattice_block(xy_t, n_t, xy_s, n_s, dim_x, &
+      dim_y, image_p, image_q, image_sx, image_sy, n_images, step, &
+      direct_table, n_direct, image_table, n_image, n_threads, kdd, knd, &
+      kdn) bind(C, name="ie_evaluate_offset_lattice_block")
+    integer(c_int), value, intent(in) :: n_t, n_s, n_images, n_direct
+    integer(c_int), value, intent(in) :: n_image, n_threads
+    real(c_double), value, intent(in) :: dim_x, dim_y, step
+    real(c_double), intent(in) :: xy_t(2, n_t), xy_s(2, n_s)
+    real(c_double), intent(in) :: image_p(n_images), image_q(n_images)
+    real(c_double), intent(in) :: image_sx(n_images), image_sy(n_images)
+    real(c_double), intent(in) :: direct_table(2, n_direct)
+    real(c_double), intent(in) :: image_table(2, n_image)
+    real(c_double), intent(out) :: kdd(n_t, n_s), knd(n_t, n_s)
+    real(c_double), intent(out) :: kdn(n_t, n_s)
+    call evaluate_offset_lattice_block(xy_t, n_t, xy_s, n_s, dim_x, dim_y, &
+        image_p, image_q, image_sx, image_sy, n_images, step, direct_table, &
+        n_direct, image_table, n_image, n_threads, kdd, knd, kdn)
+  end subroutine ie_evaluate_offset_lattice_block
 end module ie_c_bindings

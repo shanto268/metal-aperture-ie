@@ -64,6 +64,7 @@ set(ZTRI_KERNELS
 set(STATIC_KERNELS
     "${FORTRAN_DIR}/P_assemble7_par.F90"
     "${FORTRAN_DIR}/L_num_an.F90"
+    "${FORTRAN_DIR}/offset_kernels.F90"
     "${FORTRAN_DIR}/utilities.F90")
 set(BINDINGS "${CMAKE_CURRENT_SOURCE_DIR}/src/bindings/fortran_c_bindings.F90")
 
