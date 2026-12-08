@@ -44,7 +44,9 @@ from scipy.special import erfc, erfcx
 from .constants import EPS0, MU0
 
 __all__ = ['GapImages', 'gap_image_series', 'layered_asymptote',
-           'screened_spectrum']
+           'screened_spectrum',
+           'ApertureGapImages', 'aperture_gap_images',
+           'aperture_asymptote']
 
 PAIRS = ((0, 0), (0, 1), (1, 1))
 
@@ -149,3 +151,80 @@ def screened_spectrum(g, eta, zeta):
         first = np.where(minus >= 0, erfcx(np.maximum(minus, 0))*gaussian,
                          np.exp(-g*zeta)*erfc(minus))
     return 0.5*(first+erfcx(plus)*gaussian)
+
+
+# --- aperture formulation: gap between two metal planes ---------------------
+
+@dataclass(frozen=True)
+class ApertureGapImages:
+    """z images of the aperture kernels of a gap between two metal
+    planes: same_offsets 2 n d (n >= 1, a plane with itself) and
+    cross_offsets (2 n + 1) d (n >= 0, across the gap), all of weight
+    `weight` relative to the half-space kernel of one side."""
+    gap: float
+    kappa_cutoff: float
+    same_offsets: np.ndarray
+    cross_offsets: np.ndarray
+    weight: float = 2.0
+
+
+def aperture_gap_images(gap, kappa_cutoff, tolerance=1e-8, max_images=2000):
+    """Image series of a gap of thickness `gap` [m] between two metal
+    planes, coth and csch of kappa d expanded in exponentials. An image at
+    the offset zeta is kept while 2 exp(-kappa_cutoff zeta)/(1 -
+    exp(-2 kappa_cutoff gap)), the bound of its term and of those beyond
+    at the first transverse wavenumber left out of the modal sum
+    [rad/m], exceeds the tolerance: the modal sum of the remainder is
+    then truncated with that relative error."""
+    if not (np.isscalar(gap) and np.isfinite(gap) and gap > 0):
+        raise ValueError('InvalidGap: gap must be a finite positive '
+                         'scalar [m].')
+    if not (np.isscalar(kappa_cutoff) and np.isfinite(kappa_cutoff)
+            and kappa_cutoff > 0):
+        raise ValueError('InvalidCutoff: kappa_cutoff must be a finite '
+                         'positive scalar [rad/m].')
+    if not (np.isscalar(tolerance) and 0 < tolerance < 1):
+        raise ValueError('InvalidTolerance: tolerance must lie in (0, 1).')
+    gap = float(gap)
+    reach = -np.log(0.5*tolerance*(-np.expm1(-2*kappa_cutoff*gap)))
+    reach /= kappa_cutoff
+    count = int(np.ceil(reach/gap))+1
+    if count > 2*max_images:
+        raise ValueError('TooManyImages: the image series of the gap needs '
+                         f'{count} terms (kappa_cutoff gap = '
+                         f'{kappa_cutoff*gap:.3g}).')
+    offsets = gap*np.arange(1, count+1)
+    offsets = offsets[2*np.exp(-kappa_cutoff*offsets)
+                      > tolerance*(-np.expm1(-2*kappa_cutoff*gap))]
+    order = np.rint(offsets/gap).astype(int)
+    return ApertureGapImages(gap=gap, kappa_cutoff=float(kappa_cutoff),
+                             same_offsets=offsets[order % 2 == 0],
+                             cross_offsets=offsets[order % 2 == 1])
+
+
+def aperture_asymptote(images, kappa, omega, eps_below, eps_gap, eps_above):
+    """Auxiliary modal weights (A_TE, A_TM) of the apertures of two
+    planes, each of shape (2, 2, K): the static form of each side,
+    s = kappa/(j omega mu0) + j omega eps/kappa (TE) and j omega
+    eps/kappa (TM), with exactly the images of `images` on the side of
+    the gap. eps_*: absolute permittivities of the layers below plane 0,
+    in the gap and above plane 1."""
+    kappa = np.asarray(kappa, dtype=float)
+    same = np.ones(kappa.size)
+    for offset in images.same_offsets:
+        same += images.weight*np.exp(-kappa*offset)
+    cross = np.zeros(kappa.size)
+    for offset in images.cross_offsets:
+        cross += images.weight*np.exp(-kappa*offset)
+    strong = kappa/(1j*omega*MU0)
+    result = []
+    for te in (True, False):
+        def side(eps):
+            weak = 1j*omega*eps/kappa
+            return strong+weak if te else weak
+        A = np.empty((2, 2, kappa.size), dtype=np.complex128)
+        A[0, 0] = side(eps_below)+side(eps_gap)*same
+        A[1, 1] = side(eps_above)+side(eps_gap)*same
+        A[0, 1] = A[1, 0] = -side(eps_gap)*cross
+        result.append(A)
+    return tuple(result)

@@ -42,7 +42,7 @@ from .cavity import Layer, LayeredBackground, _angular_frequency
 from .constants import EPS0, MU0
 
 __all__ = ['PlaneStack', 'PlaneModal', 'prepare_plane_modal',
-           'plane_impedance']
+           'plane_impedance', 'aperture_admittance']
 
 
 @dataclass(frozen=True)
@@ -209,3 +209,55 @@ def plane_impedance(prepared, frequency):
         raise ValueError('SingularModalImpedance: a cavity mode resonates at '
                          f'{frequency} Hz (non-finite modal impedance).')
     return Z_TE, Z_TM
+
+
+def _cascade(y11, y12, first, last):
+    """(Y11, Y12, Y22) of the layers first..last-1 in cascade, between
+    the lower interface of the first and the upper one of the last."""
+    Y11, Y12, Y22 = y11[first], y12[first], y11[first]
+    for layer in range(first+1, last):
+        total = Y22+y11[layer]
+        Y11 = Y11-Y12**2/total
+        Y22 = y11[layer]-y12[layer]**2/total
+        Y12 = -Y12*y12[layer]/total
+    return Y11, Y12, Y22
+
+
+def aperture_admittance(prepared, frequency):
+    """TE/TM admittance matrices of the apertures of the planes, the
+    planes being metal elsewhere: (Y_TE, Y_TM), each of shape
+    (P, P, modes), TM meaningful where modes.is_tm.
+
+    The planes split the cavity into P + 1 cavities. The two outer ones
+    load their plane with the input admittance of the layers shorted by
+    the wall (cavity.modal_admittance, one side). An inner one is the
+    two-port of its layers between the planes p - 1 and p. Planes that
+    are not adjacent do not couple. Raises ValueError where a cavity
+    resonates (non-finite admittance).
+    """
+    omega = _angular_frequency(frequency)
+    y11_TE, y12_TE, y11_TM, y12_TM = _layer_two_ports(prepared, omega)
+    bounds = (0, *prepared.plane_interfaces, len(prepared.thickness))
+    size = prepared.num_planes
+    result = []
+    with np.errstate(divide='ignore', invalid='ignore', over='ignore'):
+        for y11, y12 in ((y11_TE, y12_TE), (y11_TM, y12_TM)):
+            Y = np.zeros((size, size, prepared.kt2.size),
+                         dtype=np.complex128)
+            for index in range(size+1):
+                Y11, Y12, Y22 = _cascade(y11, y12, bounds[index],
+                                         bounds[index+1])
+                if index > 0:
+                    Y[index-1, index-1] += Y11
+                if index < size:
+                    Y[index, index] += Y22
+                if 0 < index < size:
+                    Y[index-1, index] = Y[index, index-1] = Y12
+            result.append(Y)
+    Y_TE, Y_TM = result
+    if not (np.all(np.isfinite(Y_TE))
+            and np.all(np.isfinite(Y_TM[..., prepared.modes.is_tm]))):
+        raise ValueError('SingularModalAdmittance: a cavity between the '
+                         f'planes resonates at {frequency} Hz (non-finite '
+                         'modal admittance).')
+    return Y_TE, Y_TM

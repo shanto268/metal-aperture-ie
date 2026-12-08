@@ -306,7 +306,115 @@ wall shares an edge with its image, and the 7-point outer rule errs
 there as on adjacent faces (0.2 to 0.4%). The layered model replaces
 both (near_field 'adaptive').
 
-## 10. Limitations (current)
+## 10. Aperture formulation on two planes
+
+Every plane of the stack is now metal except for its apertures A_p, and
+the unknown of plane p is the magnetic current M_p of the single-plane
+solver, E = z x M_p in A_p, expanded in RWGs with coefficients c_p. The
+metal planes split the box into cavities (below plane 0, between the
+planes, above the last plane) that communicate through the apertures
+only. Continuity of the tangential magnetic field across each aperture,
+tested with the RWGs, gives
+
+    [ K      -Q   ] [c]   [ 0   ]
+    [ -Q^T   -Z_l ] [i] = [ -V_s]
+
+with the branch terms of the single plane (each branch crosses a slot
+of one plane).
+
+**Modal weights.** For each cavity mode and polarization the aperture
+field of plane p is a voltage V_p and the tangential H a current. The
+cavity below plane 0 loads it with the input admittance Y_b of its
+layers shorted by the floor, the cavity above the last plane with Y_a,
+and a cavity between two planes is the two-port of its layers. For one
+layer (kz, Y_c = kz/(omega mu0) for TE and omega eps_g/kz for TM,
+thickness d), with the currents into the layer at both ends,
+
+    y11 = y22 = -j Y_c cot(kz d),      y12 = j Y_c/sin(kz d),
+
+and for two planes
+
+    K_pq = P_p^T diag(Y_pq) P_q,
+    Y = [ Y_b + y11    y12       ]
+        [ y12          y22 + Y_a ].
+
+P_p are the aperture projections of the single-plane solver. Several
+layers between two planes are cascaded by eliminating the interfaces
+(planes.aperture_admittance). Planes that are not adjacent do not
+couple. One plane gives back the single-plane weights 1/Z_TE, 1/Z_TM.
+The sign of y12 follows from using the same convention E = z x M on
+both planes: with equal aperture fields V_0 = V_1 a thin gap carries
+almost no field (y11 + y12 = Y_c tanh(kappa d/2) below cutoff).
+
+**Asymptote.** Below cutoff, kz = -j kappa_g, the two-port is Y_c
+coth(kappa_g d) and -Y_c csch(kappa_g d) with Y_c the admittance of
+the half space. The single-plane solver completes each side with the
+static form s(kappa) = kappa/(j omega mu0) + j omega eps/kappa (TE) and
+j omega eps/kappa (TM), whose space-domain counterpart is the static
+kernel doubled by the image in the metal plane,
+
+    (1/(j omega mu0)) <div f, div f/(2 pi R)> + j omega eps <f, f/(2 pi R)>.
+
+On the side of the gap the same form is multiplied by coth(kappa d) and
+csch(kappa d), expanded in the images of the two metal planes,
+
+    coth(kappa d) = 1 + 2 sum_{n >= 1} exp(-2 n kappa d),
+    csch(kappa d) = 2 sum_{n >= 0} exp(-(2 n + 1) kappa d).
+
+Each term is the half-space kernel at the vertical offset zeta = 2 n d
+(same plane) or (2 n + 1) d (across), all with weight 2 (section 5:
+exp(-kappa zeta)/kappa is the transform of 1/sqrt(rho^2 + zeta^2)).
+Unlike the dielectric images of section 4 these do not decay: the
+series is truncated at P terms and the remainder,
+
+    coth - (P terms) = 2 exp(-2 (P + 1) kappa d)/(1 - exp(-2 kappa d)),
+
+stays in the modal sum, where it is exact for the modes kept. For the
+modes left out (kappa >= kappa_c, the smallest transverse wavenumber
+beyond the cutoff) it is below 2 exp(-kappa_c zeta)/(1 - exp(-2 kappa_c
+d)) for the first image zeta left out. Images are kept while this bound
+exceeds the tolerance (gap_static.aperture_gap_images): none for a gap
+that the cutoff resolves, about ln(2/tol)/(2 kappa_c d) for a thin one.
+The asymptote subtracted from the modal weights is
+
+    A_00 = s_1 + s_g (1 + 2 sum exp(-2 n kappa d)),
+    A_11 = s_2 + s_g (1 + 2 sum exp(-2 n kappa d)),
+    A_01 = -s_g 2 sum exp(-(2 n + 1) kappa d),
+
+and the static kernels restored are those of the single plane on each
+plane, with (eps_1 + eps_g) and (eps_2 + eps_g), plus
+
+    K_pp += c_1 S_pp + c_2 L_pp,      K_01 -= c_1 S_01 + c_2 L_01,
+    c_1 = 1/(2 pi j omega mu0),       c_2 = j omega eps_g/(2 pi),
+
+S and L the sums over the images of <div f, div f/R> and <f, f/R> with
+their weights (static_gap.prepare_aperture_gap_static). A plane without
+apertures still images the other one (S_pp, L_pp of the open plane).
+
+**Wall images.** In the cavity each kernel carries the images in the
+side walls with the magnetic parities: the image of a basis function is
+its mirror image (the component of M across a wall is reversed), so the
+charges have even images in both directions (NN) and the components DN
+and ND, against DD, ND, DN for the electric current. The Ewald sum of
+section 6 holds with these mode families. The uniform NN mode is left
+out: it adds a constant to the charge kernel, and the charge of an RWG
+sums to zero.
+
+**Thin gap.** With equal fields on the two planes the gap contributes
+s_g tanh(kappa d/2), of order kappa d: where both planes are open the
+fields above and below a thin gap are nearly equal, and the same-plane
+and cross-plane static terms cancel to that order. As in section 9 the
+same-plane terms must then be integrated as accurately as the
+cross-plane ones (near_field 'adaptive': direct cell and nearest wall
+images by the adaptive rule). With opposite fields the gap gives s_g
+coth(kappa d/2) -> 2/(j omega mu0 d): the inductance of the gap, local.
+
+**Bounds.** The aperture solution is stationary in the tangential
+electric field of the slots: a capacitance comes out from above and an
+inductance from below, opposite to the metal formulation (charges and
+currents on the metal). The two bracket the exact value.
+
+## 11. Limitations (current)
 
 * The layered model covers two metallized planes across one homogeneous
   gap layer. Other stacks keep the half-space model per plane and plain
@@ -326,7 +434,7 @@ both (near_field 'adaptive').
   the relative distance delta from the cutoff. These are the
   resonances of the gap closed by two full planes.
 
-## 11. Checks
+## 12. Checks
 
 | formula | check |
 |---|---|
