@@ -134,3 +134,39 @@ class TinyFlipChip:
                                 role='feed'),
                 ie.LumpedBranch('top', (27*UM, 25*UM, z2),
                                 (33*UM, 25*UM, z2), R=50.0, role='load')]
+
+
+class TwoPlateBox:
+    """Two full metal planes across a gap, each in contact with the four
+    walls: three closed cavities (lower chip, gap, upper chip) with
+    analytic resonances. No branches."""
+
+    def __init__(self, gap=10*UM, eps=(5.0, 1.0, 2.0),
+                 chips=(120*UM, 80*UM), box=(600*UM, 500*UM), cells=(8, 7)):
+        self.gap, self.eps, self.chips, self.box = gap, eps, chips, box
+        self.cells = cells
+        z1 = chips[0]
+        z2 = z1+gap
+        self.z_planes = (z1, z2)
+        self.stack = ie.PlaneStack(
+            dim_x=box[0], dim_y=box[1], dim_z=z2+chips[1],
+            z_planes=self.z_planes,
+            layers=[ie.Layer(0.0, z1, eps[0], 'lower chip'),
+                    ie.Layer(z1, z2, eps[1], 'gap'),
+                    ie.Layer(z2, z2+chips[1], eps[2], 'upper chip')])
+
+    @property
+    def cavities(self):
+        """(thickness, relative permittivity) of the three cavities."""
+        return ((self.chips[0], self.eps[0]), (self.gap, self.eps[1]),
+                (self.chips[1], self.eps[2]))
+
+    def meshes(self):
+        nx, ny = self.cells
+        return [ie.build_tri_mesh(*rectangle_grid(0.0, self.box[0], 0.0,
+                                                  self.box[1], nx, ny, z),
+                                  wall_box=self.box)
+                for z in self.z_planes]
+
+    def branches(self):
+        return []
