@@ -59,6 +59,8 @@ __all__ = ['MetalPlanesPrepared', 'MetalPlanesSolution',
 #: Relative tolerance (of dim_z) to match the height of a branch terminal
 #: with a plane.
 TERMINAL_PLANE_TOLERANCE = 1e-9
+#: Models of the static completion (None: chosen from the stack).
+STATIC_MODELS = (None, 'half_space')
 
 
 @dataclass
@@ -79,6 +81,7 @@ class PlaneData:
     static_branches: np.ndarray
     eps_below: complex
     eps_above: complex
+    incidence: object = None    # [C_a, A_l of static_branches], sparse
 
     @property
     def num_bases(self):
@@ -169,7 +172,7 @@ def prepare_metal_planes(meshes, stack, branches, m_max=DEFAULT_MODE_CUTOFF,
                          integration_method='hybrid_analytic',
                          integration_order=12, phase_threshold=1.0,
                          image_tolerance=1e-8,
-                         maximum_terminal_distance=0.0):
+                         maximum_terminal_distance=0.0, static_model=None):
     """Frequency-independent preparation of the multi-plane metal solver.
 
     meshes: one TriMesh per plane of the stack, at stack.z_planes (None
@@ -179,6 +182,9 @@ def prepare_metal_planes(meshes, stack, branches, m_max=DEFAULT_MODE_CUTOFF,
     options are those of prepare_metal.
     """
     num_threads = kernels.resolve_num_threads(num_threads)
+    if static_model not in STATIC_MODELS:
+        raise ValueError('InvalidOption: static_model must be one of '
+                         f'{STATIC_MODELS}.')
     branches = tuple(branches)
     if not branches:
         raise ValueError('InvalidBranches: at least one branch is required.')
@@ -244,11 +250,15 @@ def prepare_metal_planes(meshes, stack, branches, m_max=DEFAULT_MODE_CUTOFF,
         del direct, images
         watch.lap('static_combine_seconds')
         below, above = _adjacent_eps_r(background)
+        incidence = mesh.Matrix_C[:, mesh.active_edges-1]
+        if A_own is not None:
+            incidence = sp.hstack([incidence, sp.csc_matrix(A_own)])
         planes.append(PlaneData(
             index=p, mesh=mesh,
             rows=slice(first, first+mesh.num_active_edges),
             projection=projection, charge=charge, static=static,
-            static_branches=own, eps_below=EPS0*below, eps_above=EPS0*above))
+            static_branches=own, eps_below=EPS0*below, eps_above=EPS0*above,
+            incidence=sp.csc_matrix(incidence)))
         first += mesh.num_active_edges
     return MetalPlanesPrepared(
         meshes=meshes, stack=stack, branches=branches, modal=modal,
