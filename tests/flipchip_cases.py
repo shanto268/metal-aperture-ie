@@ -139,7 +139,7 @@ class TinyFlipChip:
 class TwoPlateBox:
     """Two full metal planes across a gap, each in contact with the four
     walls: three closed cavities (lower chip, gap, upper chip) with
-    analytic resonances. No branches."""
+    analytic resonances."""
 
     def __init__(self, gap=10*UM, eps=(5.0, 1.0, 2.0),
                  chips=(120*UM, 80*UM), box=(600*UM, 500*UM), cells=(8, 7)):
@@ -169,4 +169,62 @@ class TwoPlateBox:
                 for z in self.z_planes]
 
     def branches(self):
-        return []
+        """The solver needs a branch. The tests use the block of the
+        plane currents, which does not depend on it."""
+        z1 = self.z_planes[0]
+        return [ie.LumpedBranch('probe', (0.25*self.box[0], 0.5*self.box[1],
+                                          z1),
+                                (0.75*self.box[0], 0.5*self.box[1], z1),
+                                source_voltage=1.0, role='feed')]
+
+
+class OverlapCapacitor:
+    """Two plates that overlap across the gap, each fed against a pad of
+    its own plane in contact with a wall (ground). At low frequency the
+    port admittance of the two branches is j omega times the Maxwell
+    capacitance matrix of the plates, the pads and the walls at zero.
+
+    Overlap of the plates: 20 x 30 um.
+    """
+    box = (100*UM, 60*UM)
+    chip = 30*UM
+    lower_ground = (0.0, 15*UM, 20*UM, 40*UM)
+    lower_plate = (25*UM, 65*UM, 15*UM, 45*UM)
+    upper_ground = (85*UM, 100*UM, 20*UM, 40*UM)
+    upper_plate = (45*UM, 75*UM, 10*UM, 50*UM)
+    ports = ('lower', 'upper')
+
+    def __init__(self, gap=10*UM, eps=(SILICON, 1.0, SILICON), step=5*UM):
+        self.gap, self.eps, self.step = gap, eps, step
+        z1, z2 = self.chip, self.chip+gap
+        self.z_planes = (z1, z2)
+        self.layers = ((0.0, z1, eps[0]), (z1, z2, eps[1]),
+                       (z2, z2+self.chip, eps[2]))
+        self.stack = ie.PlaneStack(
+            dim_x=self.box[0], dim_y=self.box[1], dim_z=z2+self.chip,
+            z_planes=self.z_planes,
+            layers=[ie.Layer(*layer, label) for layer, label in zip(
+                self.layers, ('lower chip', 'gap', 'upper chip'))])
+
+    def meshes(self):
+        return [pads_mesh(pads, z, self.step, wall_box=self.box)
+                for pads, z in (((self.lower_ground, self.lower_plate),
+                                 self.z_planes[0]),
+                                ((self.upper_ground, self.upper_plate),
+                                 self.z_planes[1]))]
+
+    def branches(self):
+        z1, z2 = self.z_planes
+        middle = 30*UM
+        return [ie.LumpedBranch('lower', (15*UM, middle, z1),
+                                (25*UM, middle, z1), source_voltage=1.0,
+                                role='feed'),
+                ie.LumpedBranch('upper', (85*UM, middle, z2),
+                                (75*UM, middle, z2), role='feed')]
+
+    def conductors(self):
+        """(plates, grounded pads) as lists of rectangles
+        (x0, x1, y0, y1, z) for the finite-element reference."""
+        z1, z2 = self.z_planes
+        return ([[self.lower_plate+(z1,)], [self.upper_plate+(z2,)]],
+                [[self.lower_ground+(z1,)], [self.upper_ground+(z2,)]])

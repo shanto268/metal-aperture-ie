@@ -34,7 +34,8 @@ def count_negative(reactance, frequency):
     return int(np.sum(np.linalg.eigvalsh(reactance(frequency)) < 0))
 
 
-def reactance_events(reactance, f_min, f_max, points, tolerance=1e-9):
+def reactance_events(reactance, f_min, f_max, points, tolerance=1e-8,
+                     cluster=1e-6):
     """Frequencies where the number of negative eigenvalues of X(f)
     changes, f_min to f_max: list of (frequency, change).
 
@@ -42,18 +43,22 @@ def reactance_events(reactance, f_min, f_max, points, tolerance=1e-9):
     with frequency (energy theorem), so each resonance (an eigenvalue
     through zero) lowers the count by one, and each pole of X raises it.
     A grid of `points` brackets the changes; each is refined by bisection
-    to tolerance*f. A resonance and a pole inside one grid cell cancel
-    and are missed: the grid has to be fine enough.
+    to tolerance*f. Next to a pole the diverging eigenvalue spoils the
+    signs of the small ones, and the bisection can return a spurious
+    pair of changes there: changes closer than cluster*f are merged into
+    their sum, and a sum of zero is dropped. A resonance and a pole
+    inside one grid cell cancel and are missed: the grid has to be fine
+    enough.
     """
     grid = np.linspace(f_min, f_max, points)
     counts = [count_negative(reactance, f) for f in grid]
-    events = []
+    raw = []
 
     def refine(f_low, f_high, n_low, n_high):
         if n_low == n_high:
             return
         if f_high-f_low <= tolerance*f_high:
-            events.append((0.5*(f_low+f_high), n_high-n_low))
+            raw.append((0.5*(f_low+f_high), n_high-n_low))
             return
         f_mid = 0.5*(f_low+f_high)
         n_mid = count_negative(reactance, f_mid)
@@ -62,4 +67,73 @@ def reactance_events(reactance, f_min, f_max, points, tolerance=1e-9):
 
     for i in range(points-1):
         refine(grid[i], grid[i+1], counts[i], counts[i+1])
-    return events
+    events = []
+    for f, change in raw:
+        if events and f-events[-1][0] <= cluster*f:
+            events[-1] = (events[-1][0], events[-1][1]+change)
+        else:
+            events.append((f, change))
+    return [(f, change) for f, change in events if change != 0]
+
+
+def resonances(reactance, f_min, f_max, points, tolerance=1e-8):
+    """Resonances (count lowered) between f_min and f_max, each repeated
+    by its multiplicity."""
+    return [f for f, change in reactance_events(reactance, f_min, f_max,
+                                                points, tolerance)
+            for _ in range(-change)]
+
+
+def eigenvalue_crossings(reactance, f_min, f_max, points, tolerance=1e-12):
+    """Frequencies where the eigenvalue of X(f) closest to zero goes from
+    negative to positive (a resonance: the eigenvalues grow with
+    frequency), bracketed on a grid of `points` and refined by Brent's
+    method. Unlike the count of the negative eigenvalues this is not
+    disturbed by a pole of X next to the resonance."""
+    from scipy.optimize import brentq
+
+    def nearest(frequency):
+        values = np.linalg.eigvalsh(reactance(frequency))
+        return values[np.argmin(np.abs(values))]
+
+    grid = np.linspace(f_min, f_max, points)
+    values = [nearest(f) for f in grid]
+    return [brentq(nearest, grid[i], grid[i+1], rtol=tolerance)
+            for i in range(points-1) if values[i] < 0 < values[i+1]]
+
+
+def mixed_element_wavenumbers(mesh):
+    """Squared wavenumbers kt^2 of the plate cavity by lowest-order mixed
+    finite elements on a TriMesh: K x = kt^2 M x with K = C^T A^-1 C (C:
+    face-edge incidence of the RWGs, A: face areas) and M the Gram matrix
+    of the RWGs f = sigma (rho - v)/(2 A).
+
+    Two plates that carry opposite currents across a gap much thinner
+    than the mesh obey these equations: the potential difference is the
+    local charge times d/eps and the tangential field the local current
+    times j omega mu d.
+    """
+    import scipy.linalg
+
+    N = mesh.num_active_edges
+    M = np.zeros((N, N))
+    halves = {}
+    for basis in range(N):
+        for face, sign, opposite in zip(mesh.support_faces[basis],
+                                        mesh.support_signs[basis],
+                                        mesh.support_opposite[basis]):
+            if face > 0:
+                halves.setdefault(face-1, []).append(
+                    (basis, sign, mesh.P[opposite-1, :2]))
+    for face, members in halves.items():
+        corners = mesh.P[mesh.FP[face]-1, :2]
+        centre = corners.mean(axis=0)
+        area = mesh.face_areas[face]
+        spread = np.sum((corners-centre)**2)/12
+        for i, sign_i, v_i in members:
+            for j, sign_j, v_j in members:
+                M[i, j] += sign_i*sign_j/(4*area)*(
+                    (centre-v_i) @ (centre-v_j)+spread)
+    C = mesh.Matrix_C[:, mesh.active_edges-1].toarray()
+    K = C.T @ (C/mesh.face_areas[:, None])
+    return scipy.linalg.eigh(K, M, eigvals_only=True)
