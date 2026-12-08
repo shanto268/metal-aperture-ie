@@ -75,22 +75,27 @@ def test_default_model_of_two_planes_across_a_gap_is_layered(num_threads):
 @pytest.mark.parametrize('factory', [TinyFlipChip, MiniFlipChip])
 def test_layered_port_response_is_independent_of_the_cutoff(factory,
                                                             num_threads):
+    """Required: below 1e-4 between the cutoffs 15 and 30. Measured: 1e-8."""
     case = factory()
     low = admittance(prepare(case, 15, num_threads))
     high = admittance(prepare(case, 30, num_threads))
-    assert relative(low, high) < 1e-4
+    assert relative(low, high) < 1e-6
 
 
-def test_half_space_model_depends_on_the_cutoff(num_threads):
-    """Without the cross-plane completion the same change of cutoff moves
-    the port response by orders of magnitude more: the check above is
-    not vacuous."""
-    case = MiniFlipChip()
-    low = admittance(prepare(case, 15, num_threads,
-                             static_model='half_space'))
-    high = admittance(prepare(case, 30, num_threads,
-                              static_model='half_space'))
-    assert relative(low, high) > 1e-2
+def test_thin_gap_needs_the_layered_model(num_threads):
+    """Gap of 2 um in a 300 um box: without the cross-plane completion
+    the change of cutoff from 15 to 30 moves the port response by more
+    than 1e-3, with it by less than 1e-6. The check above is not vacuous."""
+    case = MiniFlipChip(gap=2e-6)
+    change = {}
+    for model in ('half_space', 'layered'):
+        low = admittance(prepare(case, 15, num_threads, static_model=model,
+                                 near_field='adaptive'))
+        high = admittance(prepare(case, 30, num_threads, static_model=model,
+                                  near_field='adaptive'))
+        change[model] = relative(low, high)
+    assert change['half_space'] > 1e-3
+    assert change['layered'] < 1e-6
 
 
 def test_lossy_layers(num_threads):

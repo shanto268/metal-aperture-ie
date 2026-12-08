@@ -11,6 +11,8 @@ from .gap_static import (GapImages, gap_image_series, layered_asymptote,
                          screened_spectrum)
 from .planes import (PlaneModal, PlaneStack, plane_impedance,
                      prepare_plane_modal)
+from .static_gap import (GapStatic, plane_incidences, prepare_gap_static,
+                         prepare_static_direct_adaptive)
 from .excitation import (LumpedBranch, branch_incidence,
                          branch_voltage_functionals,
                          port_voltage_functional, prepare_charge_projection,
@@ -59,5 +61,7 @@ __all__ = ['MetalPrepared', 'MetalSolution', 'assemble_metal_system',
            'read_stl', 'PlaneModal', 'PlaneStack', 'plane_impedance',
            'prepare_plane_modal', 'MetalPlanesPrepared',
            'MetalPlanesSolution', 'assemble_metal_planes_system',
+           'GapStatic', 'plane_incidences', 'prepare_gap_static',
+           'prepare_static_direct_adaptive',
            'prepare_metal_planes', 'solve_metal_planes', 'GapImages',
            'gap_image_series', 'layered_asymptote', 'screened_spectrum']

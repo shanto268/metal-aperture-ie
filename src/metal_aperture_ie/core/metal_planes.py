@@ -21,7 +21,20 @@ those of the single-plane solver (metal.py): the high-kt asymptote of the
 two half-spaces adjacent to the plane is subtracted from W[p, p] and
 restored in closed form by the static completion of that plane. The
 off-diagonal blocks are plain modal sums. Their terms decay as
-exp(-kt |z_p - z_q|): the sum converges, slowly when the planes are close.
+exp(-kt |z_p - z_q|): the sum converges, slowly when the planes are close
+(static model 'half_space').
+
+Two metallized planes across one homogeneous layer (a flip-chip gap) use
+the static model 'layered' instead: the high-kt asymptote of the
+two-plane network (gap_static) is subtracted from every block, cross
+blocks included, and restored in closed form: the z images of the
+charges in the two interfaces of the gap and the cross-plane direct
+terms (static_gap). The modal remainders then decay beyond the scale of
+the gap, and the cutoff no longer has to resolve it. With this model the
+direct kernels of each plane use the adaptive outer rule of static_gap
+(near_field 'adaptive'): the capacitance and the inductance between the
+planes are differences between same-plane and cross-plane terms, and
+the 7-point outer rule is not accurate enough for them.
 
 The branches couple to the field through the charges of their terminal
 faces, as in metal.py; the charge kernel between planes p and q has the
@@ -46,10 +59,12 @@ from .constants import DEFAULT_MODE_CUTOFF, EPS0, MU0
 from .excitation import (LumpedBranch, branch_incidence, check_branch_names,
                          select_terminal_faces, series_impedance)
 from .fields import reconstruct_face_density
+from .gap_static import gap_image_series, layered_asymptote
 from .metal import _port_indices
 from .planes import plane_impedance, prepare_plane_modal
 from .projection import face_mode_averages, prepare_metal_projection
-from .static_direct import prepare_static_direct
+from .static_direct import MU0_OVER_4PI, prepare_static_direct
+from .static_gap import prepare_gap_static, prepare_static_direct_adaptive
 from .static_images import add_static, combine_static, prepare_static_images
 
 __all__ = ['MetalPlanesPrepared', 'MetalPlanesSolution',
@@ -59,8 +74,12 @@ __all__ = ['MetalPlanesPrepared', 'MetalPlanesSolution',
 #: Relative tolerance (of dim_z) to match the height of a branch terminal
 #: with a plane.
 TERMINAL_PLANE_TOLERANCE = 1e-9
-#: Models of the static completion (None: chosen from the stack).
-STATIC_MODELS = (None, 'half_space')
+#: Models of the static completion (None: 'layered' for two metallized
+#: planes across one layer, otherwise 'half_space').
+STATIC_MODELS = (None, 'half_space', 'layered')
+#: Direct kernels of each plane (None: 'adaptive' with the layered model,
+#: otherwise 'upstream', the kernels of the single-plane solver).
+NEAR_FIELDS = (None, 'upstream', 'adaptive')
 
 
 @dataclass
@@ -100,6 +119,9 @@ class MetalPlanesPrepared:
     branch_planes: np.ndarray   # stack index of the plane of every branch
     num_threads: int
     timings: dict = field(default_factory=dict)
+    static_model: str = 'half_space'
+    near_field: str = 'upstream'
+    gap_static: object = None   # GapStatic of the layered model
 
     @property
     def num_bases(self):
@@ -172,19 +194,25 @@ def prepare_metal_planes(meshes, stack, branches, m_max=DEFAULT_MODE_CUTOFF,
                          integration_method='hybrid_analytic',
                          integration_order=12, phase_threshold=1.0,
                          image_tolerance=1e-8,
-                         maximum_terminal_distance=0.0, static_model=None):
+                         maximum_terminal_distance=0.0, static_model=None,
+                         near_field=None):
     """Frequency-independent preparation of the multi-plane metal solver.
 
     meshes: one TriMesh per plane of the stack, at stack.z_planes (None
     for a plane without metal; wall_box for the contact with the side
     walls); branches: LumpedBranch list, each with both terminals on one
-    plane, given as (x, y, z) when several planes carry metal. The other
-    options are those of prepare_metal.
+    plane, given as (x, y, z) when several planes carry metal.
+    static_model, near_field: see STATIC_MODELS and NEAR_FIELDS. The other
+    options are those of prepare_metal; image_tolerance also truncates
+    the z-image series of the layered model.
     """
     num_threads = kernels.resolve_num_threads(num_threads)
     if static_model not in STATIC_MODELS:
         raise ValueError('InvalidOption: static_model must be one of '
                          f'{STATIC_MODELS}.')
+    if near_field not in NEAR_FIELDS:
+        raise ValueError('InvalidOption: near_field must be one of '
+                         f'{NEAR_FIELDS}.')
     branches = tuple(branches)
     if not branches:
         raise ValueError('InvalidBranches: at least one branch is required.')
@@ -204,10 +232,23 @@ def prepare_metal_planes(meshes, stack, branches, m_max=DEFAULT_MODE_CUTOFF,
     timings = dict.fromkeys(('projection_seconds', 'charge_seconds',
                              'static_direct_seconds',
                              'static_images_seconds',
-                             'static_combine_seconds'), 0.0)
+                             'static_combine_seconds',
+                             'static_gap_seconds'), 0.0)
     watch = Stopwatch(timings)
     modes = enumerate_cavity_modes(stack.dim_x, stack.dim_y, m_max, n_max)
     modal = prepare_plane_modal(stack, modes)
+    across_one_layer = (len(metallized) == 2 and
+                        modal.plane_interfaces[metallized[1]]
+                        - modal.plane_interfaces[metallized[0]] == 1)
+    if static_model is None:
+        static_model = 'layered' if across_one_layer else 'half_space'
+    if static_model == 'layered' and not across_one_layer:
+        raise ValueError('InvalidOption: the layered static model needs two '
+                         'metallized planes across one layer.')
+    if near_field is None:
+        near_field = 'adaptive' if static_model == 'layered' else 'upstream'
+    direct_kernels = (prepare_static_direct_adaptive
+                      if near_field == 'adaptive' else prepare_static_direct)
 
     # Plane of every branch (both terminals on the same plane).
     branch_planes = np.empty(len(branches), dtype=np.int64)
@@ -239,8 +280,7 @@ def prepare_metal_planes(meshes, stack, branches, m_max=DEFAULT_MODE_CUTOFF,
         charge = _charge_projection(mesh, modes, A_own, own, len(branches),
                                     num_threads)
         watch.lap('charge_seconds')
-        direct = prepare_static_direct(mesh, num_threads,
-                                       extra_incidence=A_own)
+        direct = direct_kernels(mesh, num_threads, extra_incidence=A_own)
         watch.lap('static_direct_seconds')
         images = prepare_static_images(
             mesh, stack.dim_x, stack.dim_y, 'electric', num_threads,
@@ -260,11 +300,24 @@ def prepare_metal_planes(meshes, stack, branches, m_max=DEFAULT_MODE_CUTOFF,
             static_branches=own, eps_below=EPS0*below, eps_above=EPS0*above,
             incidence=sp.csc_matrix(incidence)))
         first += mesh.num_active_edges
+    gap_static = None
+    if static_model == 'layered':
+        layer = modal.plane_interfaces[metallized[0]]
+        images = gap_image_series(
+            planes[0].eps_below/EPS0, modal.eps_r[layer],
+            planes[1].eps_above/EPS0, modal.thickness[layer],
+            tolerance=image_tolerance)
+        gap_static = prepare_gap_static(
+            [plane.mesh for plane in planes],
+            [plane.incidence for plane in planes], stack.dim_x, stack.dim_y,
+            images, num_threads, image_tolerance)
+        watch.lap('static_gap_seconds')
     return MetalPlanesPrepared(
         meshes=meshes, stack=stack, branches=branches, modal=modal,
         planes=tuple(planes), terminals=terminals,
         branch_planes=branch_planes, num_threads=num_threads,
-        timings=timings)
+        timings=timings, static_model=static_model, near_field=near_field,
+        gap_static=gap_static)
 
 
 def _adjacent_eps_r(background):
@@ -317,12 +370,26 @@ def _modal_remainders(prepared, frequency):
     W_TE = Z_TE[np.ix_(ids, ids)]
     W_TM = Z_TM[np.ix_(ids, ids)]
     kappa = prepared.modal.modes.kappa
+    if prepared.static_model == 'layered':
+        asymptote_TE, asymptote_TM = layered_asymptote(
+            prepared.gap_static.images, kappa, omega)
+        return W_TE-asymptote_TE, W_TM-asymptote_TM
     for k, plane in enumerate(prepared.planes):
         asymptote_TE, asymptote_TM = _half_space_asymptote(plane, kappa,
                                                            omega)
         W_TE[k, k] -= asymptote_TE
         W_TM[k, k] -= asymptote_TM
     return W_TE, W_TM
+
+
+def _gap_charge_blocks(prepared, omega):
+    """Charge kernels of the layered model in impedance units, with their
+    factors s_pq/(j omega): {(p, q): block over [RWGs, own branches] of
+    planes p and q}, p <= q."""
+    gap = prepared.gap_static
+    factor = 1/(1j*omega*4*np.pi*EPS0)
+    return {pair: factor*gap.images.scales[pair]*gap.charge[pair]
+            for pair in gap.charge}
 
 
 def _modal_block(target, rows_p, rows_q, weights):
@@ -374,7 +441,9 @@ def assemble_metal_planes_system(prepared, frequency, timings=None,
                          np.concatenate([modes.alpha*W_TE[p, q],
                                          modes.alpha*W_TM[p, q]]))
     watch.lap('modal_congruence_seconds')
-    # Static completion of every plane (its own half-space model).
+    # Static completion of every plane (the two half-spaces adjacent to
+    # it), then the z images and the cross-plane terms of the layered
+    # model.
     factors = []
     for plane in planes:
         s = 2*EPS0/(plane.eps_below+plane.eps_above)
@@ -382,6 +451,17 @@ def assemble_metal_planes_system(prepared, frequency, timings=None,
         factors.append(a)
         add_static(Z[plane.rows, plane.rows], plane.static, a, b,
                    prepared.num_threads)
+    layered = prepared.static_model == 'layered'
+    if layered:
+        gap_charge = _gap_charge_blocks(prepared, omega)
+        sizes = [plane.num_bases for plane in planes]
+        for p, plane in enumerate(planes):
+            Z[plane.rows, plane.rows] += gap_charge[(p, p)][:sizes[p],
+                                                            :sizes[p]]
+        cross = (gap_charge[(0, 1)][:sizes[0], :sizes[1]]
+                 + 1j*omega*MU0_OVER_4PI*prepared.gap_static.vector)
+        Z[planes[0].rows, planes[1].rows] += cross
+        Z[planes[1].rows, planes[0].rows] += cross.T
     watch.lap('static_seconds')
     # Branch columns of the charge block: modal remainder + static.
     branch_ids = np.arange(Nb)
@@ -399,9 +479,21 @@ def assemble_metal_planes_system(prepared, frequency, timings=None,
         own = plane_p.static_branches
         if own.size:
             static_columns = factors[p]*plane_p.static.C
+            if layered:
+                static_columns = static_columns+gap_charge[(p, p)][:, Np:]
             columns[np.ix_(np.arange(plane_p.rows.start, plane_p.rows.stop),
                            own)] += static_columns[:Np]
             columns[np.ix_(N+own, own)] += static_columns[Np:]
+    if layered:
+        # Terminal charges of the branches against the other plane.
+        block = gap_charge[(0, 1)]
+        own_0, own_1 = (plane.static_branches for plane in planes)
+        rows_0 = np.arange(planes[0].rows.start, planes[0].rows.stop)
+        rows_1 = np.arange(planes[1].rows.start, planes[1].rows.stop)
+        columns[np.ix_(rows_0, own_1)] += block[:sizes[0], sizes[1]:]
+        columns[np.ix_(rows_1, own_0)] += block[sizes[0]:, :sizes[1]].T
+        columns[np.ix_(N+own_0, own_1)] += block[sizes[0]:, sizes[1]:]
+        columns[np.ix_(N+own_1, own_0)] += block[sizes[0]:, sizes[1]:].T
     Z[:N, N:] = columns[:N]
     Z[N:, :N] = columns[:N].T
     Z[N:, N:] = (0.5*(columns[N:]+columns[N:].T) if symmetrize
