@@ -1,0 +1,485 @@
+"""Metal (PEC) solver for several metal planes of a layered cavity, at one
+frequency.
+
+The planes of a :class:`~metal_aperture_ie.core.planes.PlaneStack` carry
+zero-thickness metallizations, one TriMesh per plane (or None for a plane
+without metal). The unknowns are the RWG currents of every plane, in
+plane order, followed by the branch currents:
+
+    [ Z_11   Z_12   Z_c1          ] [I_1]   [0  ]
+    [ Z_21   Z_22   Z_c2          ] [I_2] = [0  ]
+    [ Z_c1^T Z_c2^T Z_l + Z_circ  ] [i  ]   [V_s]
+
+Block (p, q) of the RWG part is the Galerkin matrix of the tangential
+electric field at plane p radiated by the currents of plane q,
+
+    Z_pq = B_p^T diag(alpha W_TE[p, q], alpha W_TM[p, q]) B_q,
+
+with B_p the TE/TM rows of the RWGs of plane p (projection) and W the
+transfer impedances of planes.plane_impedance. The diagonal blocks are
+those of the single-plane solver (metal.py): the high-kt asymptote of the
+two half-spaces adjacent to the plane is subtracted from W[p, p] and
+restored in closed form by the static completion of that plane. The
+off-diagonal blocks are plain modal sums. Their terms decay as
+exp(-kt |z_p - z_q|): the sum converges, slowly when the planes are close.
+
+The branches couple to the field through the charges of their terminal
+faces, as in metal.py; the charge kernel between planes p and q has the
+modal weights alpha (W_TM[p, q] - W_TE[p, q])/kt^2. Both terminals of a
+branch lie on the same plane.
+
+With one metal plane the system is that of metal.py.
+"""
+
+import time
+from dataclasses import dataclass, field
+
+import numpy as np
+import scipy.linalg
+import scipy.sparse as sp
+
+from . import kernels
+from .assembly import (ASSEMBLY_TIMINGS, SOLVE_TIMINGS, Stopwatch,
+                       symmetrize_in_place)
+from .cavity import enumerate_cavity_modes
+from .constants import DEFAULT_MODE_CUTOFF, EPS0, MU0
+from .excitation import (LumpedBranch, branch_incidence, check_branch_names,
+                         select_terminal_faces, series_impedance)
+from .fields import reconstruct_face_density
+from .metal import _port_indices
+from .planes import plane_impedance, prepare_plane_modal
+from .projection import face_mode_averages, prepare_metal_projection
+from .static_direct import prepare_static_direct
+from .static_images import add_static, combine_static, prepare_static_images
+
+__all__ = ['MetalPlanesPrepared', 'MetalPlanesSolution',
+           'prepare_metal_planes', 'assemble_metal_planes_system',
+           'solve_metal_planes']
+
+#: Relative tolerance (of dim_z) to match the height of a branch terminal
+#: with a plane.
+TERMINAL_PLANE_TOLERANCE = 1e-9
+
+
+@dataclass
+class PlaneData:
+    """Frequency-independent data of one metallized plane.
+
+    charge: [C_a, A_l]^T <psi>, (N + Nbranch)-by-K, the branch rows zero
+    for the branches without a terminal on the plane. static: the
+    single-plane static kernels over the bases and the columns of
+    static_branches (ids of the branches with terminals on the plane).
+    """
+    index: int                  # position of the plane in the stack
+    mesh: object
+    rows: slice                 # RWG unknowns of the plane in the system
+    projection: object          # MetalProjection
+    charge: np.ndarray
+    static: object              # StaticCombined
+    static_branches: np.ndarray
+    eps_below: complex
+    eps_above: complex
+
+    @property
+    def num_bases(self):
+        return self.mesh.num_active_edges
+
+
+@dataclass
+class MetalPlanesPrepared:
+    """Frequency-independent data of a multi-plane metal problem."""
+    meshes: tuple
+    stack: object
+    branches: tuple
+    modal: object               # PlaneModal
+    planes: tuple               # PlaneData of the metallized planes
+    terminals: list
+    branch_planes: np.ndarray   # stack index of the plane of every branch
+    num_threads: int
+    timings: dict = field(default_factory=dict)
+
+    @property
+    def num_bases(self):
+        return sum(plane.num_bases for plane in self.planes)
+
+    @property
+    def num_branches(self):
+        return len(self.branches)
+
+    @property
+    def plane_slices(self):
+        """Slices of the RWG unknowns of the metallized planes."""
+        return tuple(plane.rows for plane in self.planes)
+
+
+@dataclass
+class MetalPlanesSolution:
+    frequency: float
+    # Electric RWG coefficients [A] of every metallized plane, in plane
+    # order (plane_slices of the preparation).
+    rwg_electric_current: np.ndarray
+    # Branch currents and voltages, with the conventions of MetalSolution.
+    branch_current: np.ndarray
+    branch_voltage: np.ndarray
+    source_branch_ids: np.ndarray
+    input_impedance: np.ndarray
+    port_admittance: object = None
+    # Per metallized plane: Nface-by-3 [A/m], norms and face centres.
+    electric_current_density: object = None
+    electric_current_density_norm: object = None
+    face_centres: object = None
+    relative_residual: float = float('nan')
+    reciprocal_condition: float = float('nan')
+    symmetry_error: float = float('nan')
+    timings: dict = field(default_factory=dict)
+
+
+def _terminal_plane(point, stack, metallized, name):
+    """Stack index of the plane of a terminal point (x, y) or (x, y, z)."""
+    if point.size == 2:
+        if len(metallized) != 1:
+            raise ValueError(f'AmbiguousTerminal: branch {name} needs '
+                             'terminals (x, y, z) when several planes carry '
+                             'metal.')
+        return metallized[0]
+    distance = np.abs(np.asarray(stack.z_planes)[metallized]-point[2])
+    nearest = int(np.argmin(distance))
+    if distance[nearest] > TERMINAL_PLANE_TOLERANCE*stack.dim_z:
+        raise ValueError(f'TerminalOffPlane: branch {name} has a terminal '
+                         'that is not on a metallized plane.')
+    return metallized[nearest]
+
+
+def _on_plane(branch, z):
+    """The branch with its terminals at the exact height of the plane."""
+    def lift(point):
+        return (point[0], point[1], z)
+
+    def lift_segment(segment):
+        return None if segment is None else tuple(lift(p) for p in segment)
+    return LumpedBranch(
+        branch.name, lift(branch.start), lift(branch.end), R=branch.R,
+        L=branch.L, invC=branch.invC, source_voltage=branch.source_voltage,
+        role=branch.role, start_segment=lift_segment(branch.start_segment),
+        end_segment=lift_segment(branch.end_segment))
+
+
+def prepare_metal_planes(meshes, stack, branches, m_max=DEFAULT_MODE_CUTOFF,
+                         n_max=DEFAULT_MODE_CUTOFF, num_threads=None,
+                         integration_method='hybrid_analytic',
+                         integration_order=12, phase_threshold=1.0,
+                         image_tolerance=1e-8,
+                         maximum_terminal_distance=0.0):
+    """Frequency-independent preparation of the multi-plane metal solver.
+
+    meshes: one TriMesh per plane of the stack, at stack.z_planes (None
+    for a plane without metal; wall_box for the contact with the side
+    walls); branches: LumpedBranch list, each with both terminals on one
+    plane, given as (x, y, z) when several planes carry metal. The other
+    options are those of prepare_metal.
+    """
+    num_threads = kernels.resolve_num_threads(num_threads)
+    branches = tuple(branches)
+    if not branches:
+        raise ValueError('InvalidBranches: at least one branch is required.')
+    check_branch_names(branches)
+    meshes = tuple(meshes)
+    if len(meshes) != stack.num_planes:
+        raise ValueError('InvalidMeshes: one mesh (or None) per plane of '
+                         'the stack is required.')
+    metallized = [p for p, mesh in enumerate(meshes) if mesh is not None]
+    if not metallized:
+        raise ValueError('InvalidMeshes: at least one plane must carry '
+                         'metal.')
+    for p in metallized:
+        if abs(meshes[p].plane_coordinate-stack.z_planes[p]) > stack.tolerance:
+            raise ValueError('MeshNotOnMetalPlane: mesh '
+                             f'{p} must lie at stack.z_planes[{p}].')
+    timings = dict.fromkeys(('projection_seconds', 'charge_seconds',
+                             'static_direct_seconds',
+                             'static_images_seconds',
+                             'static_combine_seconds'), 0.0)
+    watch = Stopwatch(timings)
+    modes = enumerate_cavity_modes(stack.dim_x, stack.dim_y, m_max, n_max)
+    modal = prepare_plane_modal(stack, modes)
+
+    # Plane of every branch (both terminals on the same plane).
+    branch_planes = np.empty(len(branches), dtype=np.int64)
+    for k, branch in enumerate(branches):
+        start = _terminal_plane(branch.start, stack, metallized, branch.name)
+        end = _terminal_plane(branch.end, stack, metallized, branch.name)
+        if start != end:
+            raise ValueError(f'CrossPlaneBranch: branch {branch.name} joins '
+                             'two planes.')
+        branch_planes[k] = start
+
+    planes, terminals, first = [], [None]*len(branches), 0
+    for p in metallized:
+        mesh = meshes[p]
+        z = stack.z_planes[p]
+        background = stack.single_plane(p)
+        projection = prepare_metal_projection(
+            mesh, modes, num_threads, integration_method, integration_order,
+            phase_threshold)
+        watch.lap('projection_seconds')
+        own = np.flatnonzero(branch_planes == p)
+        own_terminals = select_terminal_faces(
+            mesh, [_on_plane(branches[k], z) for k in own],
+            maximum_terminal_distance)
+        for k, terminal in zip(own, own_terminals):
+            terminals[k] = terminal
+        A_own = (branch_incidence(mesh.num_faces, own_terminals)
+                 if own.size else None)
+        charge = _charge_projection(mesh, modes, A_own, own, len(branches),
+                                    num_threads)
+        watch.lap('charge_seconds')
+        direct = prepare_static_direct(mesh, num_threads,
+                                       extra_incidence=A_own)
+        watch.lap('static_direct_seconds')
+        images = prepare_static_images(
+            mesh, stack.dim_x, stack.dim_y, 'electric', num_threads,
+            image_tolerance, extra_incidence=A_own)
+        watch.lap('static_images_seconds')
+        static = combine_static(direct, images, num_threads)
+        del direct, images
+        watch.lap('static_combine_seconds')
+        below, above = _adjacent_eps_r(background)
+        planes.append(PlaneData(
+            index=p, mesh=mesh,
+            rows=slice(first, first+mesh.num_active_edges),
+            projection=projection, charge=charge, static=static,
+            static_branches=own, eps_below=EPS0*below, eps_above=EPS0*above))
+        first += mesh.num_active_edges
+    return MetalPlanesPrepared(
+        meshes=meshes, stack=stack, branches=branches, modal=modal,
+        planes=tuple(planes), terminals=terminals,
+        branch_planes=branch_planes, num_threads=num_threads,
+        timings=timings)
+
+
+def _adjacent_eps_r(background):
+    """Relative permittivities of the layers just below and above the
+    plane of a LayeredBackground."""
+    z = background.z_metal
+    tolerance = background.tolerance
+    below = [layer.eps_r for layer in background.layers
+             if abs(layer.z_top-z) <= tolerance]
+    above = [layer.eps_r for layer in background.layers
+             if abs(layer.z_bot-z) <= tolerance]
+    return below[0], above[0]
+
+
+def _charge_projection(mesh, modes, A_own, own, num_branches, num_threads,
+                       mode_block_size=64):
+    """[C_a, A_l]^T <psi> of one plane, (N + Nbranch)-by-K: the branch
+    rows of the branches `own` from their incidence columns A_own, the
+    other branch rows zero."""
+    N = mesh.num_active_edges
+    incidence = mesh.Matrix_C[:, mesh.active_edges-1]
+    if A_own is not None:
+        incidence = sp.hstack([incidence, sp.csc_matrix(A_own)],
+                              format='csc')
+    incidence_T = sp.csc_matrix(incidence).T.tocsr()
+    target = np.concatenate([np.arange(N), N+np.asarray(own)])
+    out = np.zeros((N+num_branches, modes.num_modes))
+    for first in range(0, modes.num_modes, mode_block_size):
+        block = np.arange(first, min(first+mode_block_size, modes.num_modes))
+        out[np.ix_(target, block)] = np.asarray(
+            incidence_T @ face_mode_averages(mesh, modes, num_threads, block))
+    return out
+
+
+def _half_space_asymptote(plane, kappa, omega):
+    """High-kt asymptote of the self impedance of a plane (the model of
+    cavity.high_kt_impedance): the two half-spaces adjacent to it."""
+    vector_term = 1j*omega*MU0/(2*kappa)
+    scalar_term = kappa/(1j*omega*(plane.eps_below+plane.eps_above))
+    return vector_term, vector_term+scalar_term
+
+
+def _modal_remainders(prepared, frequency):
+    """W_TE, W_TM over (metallized plane, metallized plane, mode): the
+    transfer impedances, minus the asymptote restored by the static
+    completion."""
+    omega = 2*np.pi*frequency
+    Z_TE, Z_TM = plane_impedance(prepared.modal, frequency)
+    ids = [plane.index for plane in prepared.planes]
+    W_TE = Z_TE[np.ix_(ids, ids)]
+    W_TM = Z_TM[np.ix_(ids, ids)]
+    kappa = prepared.modal.modes.kappa
+    for k, plane in enumerate(prepared.planes):
+        asymptote_TE, asymptote_TM = _half_space_asymptote(plane, kappa,
+                                                           omega)
+        W_TE[k, k] -= asymptote_TE
+        W_TM[k, k] -= asymptote_TM
+    return W_TE, W_TM
+
+
+def _modal_block(target, rows_p, rows_q, weights):
+    """target[...] = rows_p^T diag(weights) rows_q (real rows, complex
+    weights): two real GEMMs, as assembly.modal_congruence_into."""
+    target.real = rows_p.T @ (weights.real[:, None]*rows_q)
+    target.imag = rows_p.T @ (weights.imag[:, None]*rows_q)
+    return target
+
+
+def _charge_block(charge_p, charge_q, weights, columns, mode_block_size=64):
+    """charge_p diag(weights) charge_q[columns]^T, by blocks of modes."""
+    out = np.zeros((charge_p.shape[0], columns.size), dtype=np.complex128)
+    for first in range(0, weights.size, mode_block_size):
+        block = slice(first, min(first+mode_block_size, weights.size))
+        out += charge_p[:, block] @ (weights[block, None]
+                                     * charge_q[columns, block].T)
+    return out
+
+
+def assemble_metal_planes_system(prepared, frequency, timings=None,
+                                 symmetrize=True):
+    """System matrix (Fortran order) and right-hand side [0; V_s] of the
+    multi-plane metal problem at one frequency.
+
+    symmetrize=True (the solver): the plane blocks (p, q), p < q, are
+    computed once and mirrored, and the matrix is symmetrized as in
+    metal.assemble_metal_system. symmetrize=False: every block is
+    computed on its own and nothing is symmetrized (a check of the
+    reciprocity of the assembly). timings: as in assemble_metal_system.
+    """
+    watch = Stopwatch(timings)
+    N, Nb = prepared.num_bases, prepared.num_branches
+    modes = prepared.modal.modes
+    omega = 2*np.pi*frequency
+    W_TE, W_TM = _modal_remainders(prepared, frequency)
+    watch.lap('modal_weights_seconds')
+    Z = np.zeros((N+Nb, N+Nb), dtype=np.complex128, order='F')
+    planes = prepared.planes
+    # RWG blocks: modal congruences.
+    for p, plane_p in enumerate(planes):
+        for q, plane_q in enumerate(planes):
+            if symmetrize and q < p:
+                Z[plane_p.rows, plane_q.rows] = Z[plane_q.rows,
+                                                  plane_p.rows].T
+                continue
+            _modal_block(Z[plane_p.rows, plane_q.rows],
+                         plane_p.projection.rows, plane_q.projection.rows,
+                         np.concatenate([modes.alpha*W_TE[p, q],
+                                         modes.alpha*W_TM[p, q]]))
+    watch.lap('modal_congruence_seconds')
+    # Static completion of every plane (its own half-space model).
+    factors = []
+    for plane in planes:
+        s = 2*EPS0/(plane.eps_below+plane.eps_above)
+        a, b = s/(1j*omega), 1j*omega
+        factors.append(a)
+        add_static(Z[plane.rows, plane.rows], plane.static, a, b,
+                   prepared.num_threads)
+    watch.lap('static_seconds')
+    # Branch columns of the charge block: modal remainder + static.
+    branch_ids = np.arange(Nb)
+    kt2 = modes.kx**2+modes.ky**2
+    columns = np.zeros((N+Nb, Nb), dtype=np.complex128)
+    for p, plane_p in enumerate(planes):
+        Np = plane_p.num_bases
+        target = np.concatenate([np.arange(plane_p.rows.start,
+                                           plane_p.rows.stop), N+branch_ids])
+        for q, plane_q in enumerate(planes):
+            weights = modes.alpha*(W_TM[p, q]-W_TE[p, q])/kt2
+            columns[target] += _charge_block(
+                plane_p.charge, plane_q.charge, weights,
+                plane_q.num_bases+branch_ids)
+        own = plane_p.static_branches
+        if own.size:
+            static_columns = factors[p]*plane_p.static.C
+            columns[np.ix_(np.arange(plane_p.rows.start, plane_p.rows.stop),
+                           own)] += static_columns[:Np]
+            columns[np.ix_(N+own, own)] += static_columns[Np:]
+    Z[:N, N:] = columns[:N]
+    Z[N:, :N] = columns[:N].T
+    Z[N:, N:] = (0.5*(columns[N:]+columns[N:].T) if symmetrize
+                 else columns[N:])
+    Z[N:, N:] += np.diag(series_impedance(prepared.branches, frequency))
+    watch.lap('branch_seconds')
+    if symmetrize:
+        symmetrize_in_place(Z, prepared.num_threads)
+    watch.lap('symmetrize_seconds')
+    rhs = np.concatenate([np.zeros(N, dtype=np.complex128),
+                          np.array([b.source_voltage for b in
+                                    prepared.branches], dtype=np.complex128)])
+    watch.lap('branch_seconds')
+    return Z, rhs
+
+
+def solve_metal_planes(prepared, frequency, port_branches=None,
+                       reconstruct_current=True, diagnostic_level=1):
+    """Solve the multi-plane metal problem at one frequency (dense LU).
+
+    The options and the conventions of the result are those of
+    metal.solve_metal; the current densities are lists with one entry per
+    metallized plane.
+    """
+    if diagnostic_level not in (0, 1, 2):
+        raise ValueError('InvalidDiagnosticLevel: diagnostic_level must be '
+                         '0, 1 or 2.')
+    timings = dict.fromkeys(ASSEMBLY_TIMINGS+SOLVE_TIMINGS, 0.0)
+    start = time.perf_counter()
+    Z, rhs = assemble_metal_planes_system(prepared, frequency, timings)
+    timings['assembly_seconds'] = time.perf_counter()-start
+    N = prepared.num_bases
+    port_ids = (None if port_branches is None
+                else _port_indices(prepared.branches, port_branches))
+    source_voltage = rhs[N:]
+    source_ids = np.flatnonzero(source_voltage != 0)
+    if source_ids.size == 0 and port_ids is None:
+        raise ValueError('NoExcitation: no branch has a source voltage and '
+                         'no port is requested.')
+    symmetry_error = reciprocal_condition = float('nan')
+    watch = Stopwatch(timings)
+    if diagnostic_level >= 2:
+        norm_1 = np.linalg.norm(Z, 1)
+        symmetry_error = float(np.linalg.norm(Z-Z.T)
+                               / max(np.linalg.norm(Z), np.finfo(float).tiny))
+    watch.lap('diagnostics_seconds')
+    start = time.perf_counter()
+    lu, pivots = scipy.linalg.lu_factor(Z, overwrite_a=diagnostic_level == 0,
+                                        check_finite=False)
+    watch.lap('factorization_seconds')
+    right = rhs[:, None]
+    if port_ids is not None:
+        unit = np.zeros((rhs.size, port_ids.size), dtype=np.complex128)
+        unit[N+port_ids, np.arange(port_ids.size)] = 1
+        right = np.column_stack([rhs, unit])
+    columns = scipy.linalg.lu_solve((lu, pivots), right, check_finite=False)
+    watch.lap('substitution_seconds')
+    timings['solve_seconds'] = time.perf_counter()-start
+    solution = columns[:, 0]
+    port_admittance = (columns[N+port_ids, 1:] if port_ids is not None
+                       else None)
+    if diagnostic_level >= 2:
+        reciprocal_condition = float(scipy.linalg.lapack.zgecon(
+            lu, norm_1, norm='1')[0])
+    del lu
+    relative_residual = float('nan')
+    if diagnostic_level >= 1:
+        relative_residual = float(np.linalg.norm(Z @ solution-rhs)
+                                  / max(np.linalg.norm(rhs),
+                                        np.finfo(float).tiny))
+    del Z
+    watch.lap('diagnostics_seconds')
+    branch_current = solution[N:]
+    branch_voltage = source_voltage-series_impedance(
+        prepared.branches, frequency)*branch_current
+    result = MetalPlanesSolution(
+        frequency=float(frequency), rwg_electric_current=solution[:N],
+        branch_current=branch_current, branch_voltage=branch_voltage,
+        source_branch_ids=source_ids,
+        input_impedance=source_voltage[source_ids]/branch_current[source_ids],
+        port_admittance=port_admittance, relative_residual=relative_residual,
+        reciprocal_condition=reciprocal_condition,
+        symmetry_error=symmetry_error, timings=timings)
+    if reconstruct_current:
+        densities = [reconstruct_face_density(plane.mesh,
+                                              solution[plane.rows])
+                     for plane in prepared.planes]
+        result.electric_current_density = [d[0] for d in densities]
+        result.electric_current_density_norm = [d[1] for d in densities]
+        result.face_centres = [d[2] for d in densities]
+    return result

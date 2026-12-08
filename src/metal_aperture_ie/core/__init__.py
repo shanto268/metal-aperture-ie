@@ -26,6 +26,9 @@ from .metal import (MetalPrepared, MetalSolution, assemble_metal_system,
 from .aperture import (AperturePrepared, ApertureSolution,
                        assemble_aperture_system, prepare_aperture,
                        solve_aperture)
+from .metal_planes import (MetalPlanesPrepared, MetalPlanesSolution,
+                           assemble_metal_planes_system,
+                           prepare_metal_planes, solve_metal_planes)
 from .sweep import SweepResult, solve_sweep
 from .fields import reconstruct_face_density
 from .mesh import (StlInfo, TriMesh, add_wall_edges, build_tri_mesh,
@@ -52,4 +55,6 @@ __all__ = ['MetalPrepared', 'MetalSolution', 'assemble_metal_system',
            'modal_admittance_remainder', 'modal_impedance',
            'modal_impedance_remainder', 'prepare_modal_background',
            'read_stl', 'PlaneModal', 'PlaneStack', 'plane_impedance',
-           'prepare_plane_modal']
+           'prepare_plane_modal', 'MetalPlanesPrepared',
+           'MetalPlanesSolution', 'assemble_metal_planes_system',
+           'prepare_metal_planes', 'solve_metal_planes']

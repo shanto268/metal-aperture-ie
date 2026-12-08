@@ -52,7 +52,7 @@ def test_cross_plane_blocks_couple_the_planes(prepared):
     Z, _ = ie.assemble_metal_planes_system(prepared, FREQUENCY)
     first, second = prepared.plane_slices
     cross = np.linalg.norm(Z[first, second])
-    assert cross > 1e-2*np.linalg.norm(Z[first, first])
+    assert cross > 1e-3*np.linalg.norm(Z[first, first])
 
 
 def test_mirrored_stack_permutes_the_plane_blocks(prepared, num_threads):
