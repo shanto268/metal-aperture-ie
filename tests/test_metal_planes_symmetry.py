@@ -13,6 +13,7 @@ import pytest
 
 import metal_aperture_ie.core as ie
 
+import reference_modal
 from flipchip_cases import MiniFlipChip
 
 FREQUENCY = 5e9
@@ -53,6 +54,32 @@ def test_cross_plane_blocks_couple_the_planes(prepared):
     first, second = prepared.plane_slices
     cross = np.linalg.norm(Z[first, second])
     assert cross > 1e-3*np.linalg.norm(Z[first, first])
+
+
+def test_cross_plane_entries_match_slow_reference(prepared):
+    """Entries of the cross-plane block against a direct evaluation of
+    the modal series (tensor Gauss projections, arbitrary-precision ABCD
+    transfer impedances)."""
+    model = MiniFlipChip()
+    Z, _ = ie.assemble_metal_planes_system(prepared, FREQUENCY)
+    low, high = prepared.plane_slices
+    block = Z[low, high]
+    layers = [(layer.z_bot, layer.z_top, layer.eps_r)
+              for layer in model.stack.layers]
+    mesh_low, mesh_high = prepared.meshes
+    # Facing, neighbouring and distant RWG pairs.
+    rng = np.random.default_rng(7)
+    strongest = np.unravel_index(np.argsort(np.abs(block), axis=None)[-3:],
+                                 block.shape)
+    pairs = list(zip(*strongest))+[
+        (int(rng.integers(block.shape[0])), int(rng.integers(block.shape[1])))
+        for _ in range(5)]
+    scale = np.abs(block).max()
+    for i, j in pairs:
+        expected = reference_modal.modal_entry(
+            layers, model.stack.dim_x, model.stack.dim_y, CUTOFF, FREQUENCY,
+            mesh_low, i, model.z_planes[0], mesh_high, j, model.z_planes[1])
+        assert abs(block[i, j]-expected) <= 1e-9*scale
 
 
 def test_mirrored_stack_permutes_the_plane_blocks(prepared, num_threads):
