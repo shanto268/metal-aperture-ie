@@ -1,0 +1,94 @@
+"""Small two-plane (flip-chip) cases of the multi-plane tests.
+
+Rectangular pads on structured triangular grids: deterministic, a few
+hundred unknowns, solved in a fraction of a second.
+"""
+
+import numpy as np
+
+import metal_aperture_ie.core as ie
+
+UM = 1e-6
+SILICON = 11.45
+
+
+def rectangle_grid(x0, x1, y0, y1, nx, ny, z):
+    """Nodes (n x 3) and one-based triangles of an nx-by-ny grid of the
+    rectangle, every cell split along alternating diagonals."""
+    xs, ys = np.linspace(x0, x1, nx+1), np.linspace(y0, y1, ny+1)
+    X, Y = np.meshgrid(xs, ys, indexing='ij')
+    nodes = np.column_stack([X.ravel(), Y.ravel(), np.full(X.size, z)])
+    faces = []
+    for i in range(nx):
+        for j in range(ny):
+            a, b = i*(ny+1)+j, (i+1)*(ny+1)+j
+            c, d = b+1, a+1
+            if (i+j) % 2 == 0:
+                faces += [(a, b, c), (a, c, d)]
+            else:
+                faces += [(a, b, d), (b, c, d)]
+    return nodes, np.array(faces)+1
+
+
+def merge(parts):
+    """One node/triangle pair from disjoint parts."""
+    nodes, faces, offset = [], [], 0
+    for part_nodes, part_faces in parts:
+        nodes.append(part_nodes)
+        faces.append(part_faces+offset)
+        offset += part_nodes.shape[0]
+    return np.vstack(nodes), np.vstack(faces)
+
+
+def pads_mesh(rectangles, z, step, wall_box=None):
+    """TriMesh of rectangular pads (x0, x1, y0, y1) at height z with a
+    grid of about step."""
+    parts = [rectangle_grid(x0, x1, y0, y1,
+                            max(1, round((x1-x0)/step)),
+                            max(1, round((y1-y0)/step)), z)
+             for x0, x1, y0, y1 in rectangles]
+    return ie.build_tri_mesh(*merge(parts), wall_box=wall_box)
+
+
+class MiniFlipChip:
+    """Mirror-symmetric stack silicon / vacuum gap / silicon in a
+    300 x 240 um box, with two pads and a branch on each plane.
+
+    Lower plane: pads A, B and the source branch 'feed' across their gap;
+    upper plane: pads C, D, facing A and B, and the 50 ohm branch 'top'.
+    swapped=True mirrors the structure in z (C, D below; A, B above).
+    """
+    box = (300*UM, 240*UM)
+    chip = 100*UM
+    lower_pads = ((60*UM, 140*UM, 80*UM, 160*UM),
+                  (160*UM, 240*UM, 80*UM, 160*UM))
+    upper_pads = ((70*UM, 145*UM, 90*UM, 150*UM),
+                  (155*UM, 230*UM, 90*UM, 150*UM))
+
+    def __init__(self, gap=8*UM, step=10*UM, swapped=False, eps_chip=SILICON,
+                 eps_gap=1.0):
+        self.gap, self.step, self.swapped = gap, step, swapped
+        z1, z2 = self.chip, self.chip+gap
+        self.z_planes = (z1, z2)
+        self.stack = ie.PlaneStack(
+            dim_x=self.box[0], dim_y=self.box[1], dim_z=z2+self.chip,
+            z_planes=self.z_planes,
+            layers=[ie.Layer(0.0, z1, eps_chip, 'lower chip'),
+                    ie.Layer(z1, z2, eps_gap, 'gap'),
+                    ie.Layer(z2, z2+self.chip, eps_chip, 'upper chip')])
+        self.z_feed, self.z_top = (z2, z1) if swapped else (z1, z2)
+
+    def meshes(self):
+        feed_side = pads_mesh(self.lower_pads, self.z_feed, self.step)
+        top_side = pads_mesh(self.upper_pads, self.z_top, self.step)
+        return [top_side, feed_side] if self.swapped else [feed_side,
+                                                           top_side]
+
+    def branches(self):
+        y = 120*UM
+        return [ie.LumpedBranch('feed', (135*UM, y+2*UM, self.z_feed),
+                                (165*UM, y+2*UM, self.z_feed),
+                                source_voltage=1.0, role='feed'),
+                ie.LumpedBranch('top', (140*UM, y-2*UM, self.z_top),
+                                (160*UM, y-2*UM, self.z_top), R=50.0,
+                                role='load')]
