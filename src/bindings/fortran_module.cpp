@@ -221,7 +221,7 @@ py::tuple offset_face_moments(FArray<double> tri_t, FArray<double> tri_s,
     require(zeta.ndim() == 1 && weight.ndim() == 1 &&
                 zeta.size() == weight.size() && zeta.size() >= 1,
             "zeta and weight must be vectors of the same positive length");
-    require(far_factor > 0 && theta > 0, "far_factor and theta must be > 0");
+    require(far_factor >= 0 && theta > 0, "far_factor must be >= 0 and theta > 0");
     require(max_depth >= 0 && max_depth <= 40,
             "max_depth must lie in [0, 40]");
     require_threads(n_threads);

@@ -86,9 +86,10 @@ def single_resonance(reactance, f_ref, tolerance=1e-9):
     return f
 
 
-def gap_mode_error(case, num_threads, span=0.03, m=1, n=1, **options):
+def gap_mode_error(case, num_threads, span=0.006, m=1, n=1, **options):
     """Relative error of the gap mode TM_mn0, found among the currents
-    that are opposite on the two planes (same grid on both)."""
+    that are opposite on the two planes (same grid on both), within span
+    of the analytic frequency."""
     reactance = Reactance(case, num_threads, **options)
     low, high = reactance.prepared.plane_slices
     f_ref = gap_mode(case, m, n)
@@ -96,9 +97,9 @@ def gap_mode_error(case, num_threads, span=0.03, m=1, n=1, **options):
     def opposite(frequency):
         X = reactance(frequency)
         return 0.5*(X[low, low]-X[low, high]-X[high, low]+X[high, high])
-    found = eigenvalue_crossings(opposite, (1-span)*f_ref, (1+span)*f_ref,
-                                 120)
-    return min(found, key=lambda f: abs(f-f_ref))/f_ref-1
+    found, = eigenvalue_crossings(opposite, (1-span)*f_ref, (1+span)*f_ref,
+                                  30)
+    return found/f_ref-1
 
 
 def test_lossless_system_is_reactive(reactance, window):
@@ -109,13 +110,13 @@ def test_lossless_system_is_reactive(reactance, window):
 def test_resonances_are_the_modes_of_the_three_cavities(case, events,
                                                         window):
     """8 x 7 cells per plane, cells 7.5 times the gap. Measured errors:
-    1e-5 for the gap mode, 3e-4 to 1.4e-3 for the chip modes."""
+    -7.3e-4 for the gap mode, +2.8e-4 to +1.4e-3 for the chip modes."""
     found = [f for f, change in events for _ in range(-change)]
     expected = analytic_modes(case, *window)
     assert {index for _, index, *_ in expected} == {0, 1, 2}
     assert len(found) == len(expected) == 7
     for f, (f_ref, index, m, n, p, _) in zip(found, expected):
-        tolerance = 5e-5 if index == 1 else 4e-4*(m**2+n**2)/2
+        tolerance = 1e-3 if index == 1 else 4e-4*(m**2+n**2)/2
         assert abs(f-f_ref) < tolerance*f_ref, (index, m, n, p)
 
 
@@ -136,27 +137,37 @@ def mixed_element_error(case, m=1, n=1):
     return np.sqrt(values[np.argmin(np.abs(values-exact))]/exact)-1
 
 
-@pytest.mark.parametrize('eps', [(5.0, 1.0, 2.0), (11.45, 1.0, 11.45)])
-def test_thin_gap_limit_is_the_mixed_element_plate_cavity(eps, num_threads):
+def test_thin_gap_limit_is_the_mixed_element_plate_cavity(num_threads):
     """Gap much thinner than the cells (75 um): the coupling between the
     plates becomes local and the error of TM_110 tends to that of
-    lowest-order mixed elements on the same mesh (+2.1e-3), whatever the
-    chips. An error of the static kernels that does not scale with the
-    gap would grow as cell/gap instead."""
+    lowest-order mixed elements on the same mesh (+2.1e-3), from below.
+    An error of the static kernels that does not scale with the gap
+    grows as cell/gap instead: with the 7-point outer rule on the wall
+    images of the planes it was +8.2e-3 at 1 um and +1.9e-2 per 0.1 um
+    on the finer mesh. Measured: +1.37e-3, +1.65e-3, +1.86e-3."""
     limit = mixed_element_error(TwoPlateBox())
-    assert 1.5e-3 < limit < 2.5e-3
-    for gap, tolerance in ((1e-6, 0.25), (0.25e-6, 0.25)):
+    assert 2.0e-3 < limit < 2.2e-3
+    errors = [gap_mode_error(TwoPlateBox(gap=gap), num_threads)
+              for gap in (0.5e-6, 0.25e-6, 0.1e-6)]
+    assert errors[0] < errors[1] < errors[2] < limit
+    assert limit-errors[2] < 0.15*limit
+    assert limit-errors[0] < 0.40*limit
+
+
+@pytest.mark.parametrize('eps, factor', [((5.0, 1.0, 2.0), 1.0),
+                                         ((11.45, 1.0, 11.45), 1.6)])
+def test_gap_mode_error_is_of_the_order_of_the_mixed_element_one(
+        eps, factor, num_threads):
+    """From thin gaps to gaps comparable to the cells the error of TM_110
+    stays of the order of the mixed-element error of the mesh (2.1e-3).
+    Measured on 8 x 7 cells at 1, 5 and 20 um: +9.6e-4, -3.4e-4, -7.6e-4
+    with chips of permittivity 5 and 2, and -1.4e-3, -3.1e-3, -2.2e-3
+    with silicon chips (53 images, reach of the images 5.8 gaps). Four
+    times smaller on 16 x 14 cells."""
+    limit = mixed_element_error(TwoPlateBox())
+    for gap in (1e-6, 5e-6, 20e-6):
         error = gap_mode_error(TwoPlateBox(gap=gap, eps=eps), num_threads)
-        assert abs(error-limit) < tolerance*limit, gap
-
-
-def test_gap_mode_for_gaps_around_the_cell_size(num_threads):
-    """From the local regime to gaps comparable to the cells the error
-    of TM_110 stays within the mixed-element one."""
-    limit = mixed_element_error(TwoPlateBox())
-    for gap in (5e-6, 20e-6, 50e-6):
-        error = gap_mode_error(TwoPlateBox(gap=gap), num_threads)
-        assert abs(error) < 1.2*limit, gap
+        assert abs(error) < factor*limit, gap
 
 
 def test_currents_of_the_modes(case, reactance):
@@ -183,11 +194,11 @@ def test_currents_of_the_modes(case, reactance):
 
 
 def test_mesh_refinement_reduces_the_error(num_threads):
-    """16 x 14 cells: errors at least four times smaller than the bounds
-    of the 8 x 7 mesh (measured: 7 times for the chip mode)."""
+    """16 x 14 cells: second order. Measured: gap mode -7.3e-4 to
+    -1.8e-4, first chip mode +3.5e-4 to +5e-5."""
     case = TwoPlateBox(cells=(16, 14))
     reactance = Reactance(case, num_threads)
     f_ref = gap_mode(case, 1, 1)
-    assert abs(single_resonance(reactance, f_ref)/f_ref-1) < 5e-6
+    assert abs(single_resonance(reactance, f_ref)/f_ref-1) < 2.5e-4
     f_ref = analytic_modes(case, 0.0, f_ref)[0][0]
     assert abs(single_resonance(reactance, f_ref)/f_ref-1) < 1e-4

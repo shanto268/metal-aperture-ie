@@ -31,8 +31,9 @@ blocks included, and restored in closed form: the z images of the
 charges in the two interfaces of the gap and the cross-plane direct
 terms (static_gap). The modal remainders then decay beyond the scale of
 the gap, and the cutoff no longer has to resolve it. With this model the
-direct kernels of each plane use the adaptive outer rule of static_gap
-(near_field 'adaptive'): the capacitance and the inductance between the
+direct kernels of each plane and its nearest wall images use the
+adaptive outer rule of static_gap (near_field 'adaptive'): the
+capacitance and the inductance between the
 planes are differences between same-plane and cross-plane terms, and
 the 7-point outer rule is not accurate enough for them.
 
@@ -64,7 +65,8 @@ from .metal import _port_indices
 from .planes import plane_impedance, prepare_plane_modal
 from .projection import face_mode_averages, prepare_metal_projection
 from .static_direct import MU0_OVER_4PI, prepare_static_direct
-from .static_gap import prepare_gap_static, prepare_static_direct_adaptive
+from .static_gap import (prepare_gap_static, prepare_static_direct_adaptive,
+                         prepare_static_images_adaptive)
 from .static_images import add_static, combine_static, prepare_static_images
 
 __all__ = ['MetalPlanesPrepared', 'MetalPlanesSolution',
@@ -282,9 +284,14 @@ def prepare_metal_planes(meshes, stack, branches, m_max=DEFAULT_MODE_CUTOFF,
         watch.lap('charge_seconds')
         direct = direct_kernels(mesh, num_threads, extra_incidence=A_own)
         watch.lap('static_direct_seconds')
-        images = prepare_static_images(
-            mesh, stack.dim_x, stack.dim_y, 'electric', num_threads,
-            image_tolerance, extra_incidence=A_own)
+        if near_field == 'adaptive':
+            images = prepare_static_images_adaptive(
+                mesh, stack.dim_x, stack.dim_y, num_threads,
+                image_tolerance, extra_incidence=A_own)
+        else:
+            images = prepare_static_images(
+                mesh, stack.dim_x, stack.dim_y, 'electric', num_threads,
+                image_tolerance, extra_incidence=A_own)
         watch.lap('static_images_seconds')
         static = combine_static(direct, images, num_threads)
         del direct, images

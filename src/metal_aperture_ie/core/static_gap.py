@@ -45,7 +45,8 @@ from .constants import EPS0
 from .gap_static import screened_spectrum
 from .static_direct import MU0_OVER_4PI, StaticDirect
 from .static_images import (MODE_BLOCK, POINT_BLOCK, _evaluate_modes,
-                            prepare_ewald_data, prepare_static_quadrature)
+                            prepare_ewald_data, prepare_static_images,
+                            prepare_static_quadrature)
 
 __all__ = ['GapStatic', 'prepare_gap_static', 'plane_incidences',
            'prepare_static_direct_adaptive', 'face_potential',
@@ -173,6 +174,42 @@ def face_potential(mesh_t, mesh_s, offsets, weights, num_threads,
     return m00/(4*np.pi*EPS0*np.outer(mesh_t.face_areas, mesh_s.face_areas))
 
 
+def _full_incidence(mesh, extra_incidence):
+    """([C_a, extra], number of extra columns)."""
+    incidence = mesh.Matrix_C[:, mesh.active_edges-1]
+    if extra_incidence is None:
+        return incidence, 0
+    extra_incidence = sp.csc_matrix(extra_incidence)
+    if extra_incidence.shape[0] != mesh.num_faces:
+        raise ValueError('InvalidIncidence: extra_incidence must have one '
+                         'row per face.')
+    return sp.hstack([incidence, extra_incidence]), extra_incidence.shape[1]
+
+
+def prepare_static_images_adaptive(mesh, dim_x, dim_y, num_threads,
+                                   image_tolerance=1e-8,
+                                   extra_incidence=None, **options):
+    """Side-wall image kernels of a TriMesh, as
+    static_images.prepare_static_images (electric parity), with the
+    near-wall corrections by the adaptive rule: for the faces close to a
+    wall the images in the eight cells around the box are integrated by
+    offset_face_moments instead of the 7-point outer rule. A face in
+    contact with a wall shares an edge with its image, and the two rules
+    differ there as on adjacent faces of the plane."""
+    num_threads = kernels._check_num_threads(num_threads)
+    images = prepare_static_images(
+        mesh, dim_x, dim_y, 'electric', num_threads, image_tolerance,
+        extra_incidence=extra_incidence, _near_wall='off')
+    start = time.perf_counter()
+    plane = _plane_geometry(mesh, _full_incidence(mesh, extra_incidence)[0])
+    charge, vector = _near_wall(plane, plane, np.zeros(1), np.ones(1),
+                                dim_x, dim_y, num_threads, True, options)
+    images.I[...] += charge
+    images.V[...] += vector
+    images.timings['near_wall_seconds'] = time.perf_counter()-start
+    return images
+
+
 def prepare_static_direct_adaptive(mesh, num_threads, extra_incidence=None,
                                    **options):
     """Direct static kernels of a TriMesh, as
@@ -182,15 +219,7 @@ def prepare_static_direct_adaptive(mesh, num_threads, extra_incidence=None,
     num_threads = kernels._check_num_threads(num_threads)
     timings = {}
     start = time.perf_counter()
-    incidence = mesh.Matrix_C[:, mesh.active_edges-1]
-    num_extra = 0
-    if extra_incidence is not None:
-        extra_incidence = sp.csc_matrix(extra_incidence)
-        if extra_incidence.shape[0] != mesh.num_faces:
-            raise ValueError('InvalidIncidence: extra_incidence must have one '
-                             'row per face.')
-        num_extra = extra_incidence.shape[1]
-        incidence = sp.hstack([incidence, extra_incidence])
+    incidence, num_extra = _full_incidence(mesh, extra_incidence)
     plane = _plane_geometry(mesh, incidence)
     moments = kernels.offset_face_moments(
         plane.triangles, plane.triangles, [0.0], [1.0], num_threads,
@@ -278,7 +307,7 @@ def _near_wall(plane_t, plane_s, offsets, weights, dim_x, dim_y,
     charge = np.zeros((plane_t.incidence.shape[1], plane_s.incidence.shape[1]))
     current = (np.zeros((plane_t.num_bases, plane_s.num_bases)) if vector
                else None)
-    point_rule = dict(options, far_factor=np.finfo(float).tiny)
+    point_rule = dict(options, far_factor=0.0)
     for cell in _NEAR_CELLS:
         p, q, sx, sy = cell
         walls = []

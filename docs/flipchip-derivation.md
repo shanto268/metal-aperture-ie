@@ -269,7 +269,44 @@ decomposition applies with the face potentials of the terminals' faces
 in place of the RWG charge: the static kernels carry the extra columns
 [C_a, A_l], for the same-plane images and for the cross-plane terms.
 
-## 9. Limitations (current)
+## 9. Thin-gap limit
+
+Take the same mesh on both planes and opposite currents, J on plane 0
+and -J on plane 1. The field on the planes follows from the combination
+Z_a = Z_00 - Z_01 - Z_10 + Z_11. In the quasi-static asymptote of
+section 3, with t = exp(-2 kappa d) and kappa d -> 0,
+
+    phi_00 + phi_11 - 2 phi_01 -> kappa d/eps_g,
+    A_TE: (j omega mu0/(2 kappa)) 2 (1 - exp(-kappa d)) -> j omega mu0 d,
+
+since (eps_1 + eps_g)(eps_2 + eps_g)(1 - q) = 2 eps_g (eps_1 + eps_2).
+Both are independent of kappa: the coupling is local. The potential
+difference between the plates is the local charge times d/eps_g and the
+tangential field the local current times j omega mu0 d, whatever the
+chips. On the mesh,
+
+    Z_a -> d [ (1/(j omega eps_g)) C^T A^-1 C + j omega mu0 M ],
+
+C the face-edge incidence of the RWGs, A the face areas and M the Gram
+matrix of the RWGs: lowest-order mixed finite elements of the plate
+cavity. Its resonances solve C^T A^-1 C x = k^2 M x with k^2 = omega^2 mu0 eps_g: the modes kt of
+the plate cavity lie at f = c kt/(2 pi sqrt(eps_g/eps0)). The corrections are of first order in d_eff/h,
+with d_eff = d (1 + q)/(1 - q) the reach of the images and h the mesh
+size.
+
+What this demands of the static kernels. The local terms are small
+differences between same-plane and cross-plane integrals: 2 pi d A of a
+face against a self term of about 2.2 h A. An error delta of the
+same-plane terms, relative to the self term, that does not scale with d
+becomes delta 2.2 h/(2 pi d) in the plate capacitance and inductance.
+Every part of the same-plane kernel therefore has to be integrated as
+accurately as the cross-plane one: the direct cell (section 7) and also
+the wall images of the faces close to a wall. A face in contact with a
+wall shares an edge with its image, and the 7-point outer rule errs
+there as on adjacent faces (0.2 to 0.4%). The layered model replaces
+both (near_field 'adaptive').
+
+## 10. Limitations (current)
 
 * The layered model covers two metallized planes across one homogeneous
   gap layer. Other stacks keep the half-space model per plane and plain
@@ -283,8 +320,13 @@ in place of the RWG charge: the static kernels carry the extra columns
   images would remove the factor of the number of images. Not done.
 * Branches join points of one plane. A branch between the planes (a
   bump) is not modelled yet.
+* At the exact cutoff of a mode in a layer between two planes (kz = 0,
+  f = c kt/(2 pi sqrt(eps_r))) the admittances of that layer diverge and
+  the nodal solution loses its digits. The loss is about eps/delta at
+  the relative distance delta from the cutoff. These are the
+  resonances of the gap closed by two full planes.
 
-## 10. Checks
+## 11. Checks
 
 | formula | check |
 |---|---|

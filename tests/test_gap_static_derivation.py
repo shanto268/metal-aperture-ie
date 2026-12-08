@@ -57,6 +57,20 @@ def test_tm_asymptote_closed_form():
     assert _equal(Z[1, 0], Z[0, 1])
 
 
+def test_thin_gap_limit_is_local():
+    """Opposite currents on the two planes, kappa d -> 0 (section 9): the
+    asymptote of Z_00 + Z_11 - 2 Z_01 tends to the plate capacitor,
+    kappa^2 d/(j omega eps_g) (the potential d/eps_g per unit charge
+    between a divergence and a gradient), plus the plate inductance
+    j omega mu0 d. Neither depends on the chips: the coupling is local."""
+    Z = _tm_asymptote()
+    scalar = sy.simplify((Z[0, 0]+Z[1, 1]-2*Z[0, 1]).rewrite(sy.exp))
+    assert sy.simplify(sy.limit(scalar/d, d, 0)
+                       - kappa**2/(sy.I*omega*eg)) == 0
+    vector = sy.I*omega*mu0/(2*kappa)*2*(1-sy.exp(-kappa*d))
+    assert sy.simplify(sy.limit(vector/d, d, 0)-sy.I*omega*mu0) == 0
+
+
 def test_tm_asymptote_image_form():
     """The closed form as reflection coefficients K1, K2 of the two
     interfaces seen from the gap and t = exp(-2 kappa d)."""
