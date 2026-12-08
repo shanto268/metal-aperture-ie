@@ -7,6 +7,8 @@ from .cavity import (CavityModes, Layer, LayeredBackground, ModalBackground,
                      modal_admittance_remainder, modal_impedance,
                      modal_impedance_remainder, prepare_modal_background)
 from .constants import DEFAULT_MODE_CUTOFF, EPS0, MU0
+from .planes import (PlaneModal, PlaneStack, plane_impedance,
+                     prepare_plane_modal)
 from .excitation import (LumpedBranch, branch_incidence,
                          branch_voltage_functionals,
                          port_voltage_functional, prepare_charge_projection,
@@ -49,4 +51,5 @@ __all__ = ['MetalPrepared', 'MetalSolution', 'assemble_metal_system',
            'high_kt_impedance', 'load_planar_stl', 'modal_admittance',
            'modal_admittance_remainder', 'modal_impedance',
            'modal_impedance_remainder', 'prepare_modal_background',
-           'read_stl']
+           'read_stl', 'PlaneModal', 'PlaneStack', 'plane_impedance',
+           'prepare_plane_modal']
