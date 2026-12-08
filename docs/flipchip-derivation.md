@@ -217,7 +217,19 @@ log2(size/(theta zeta)).
 
 Far pairs and far images. When the 3D distance between the two triangles
 exceeds a fixed multiple of their size the 7-by-7 point rule is used
-instead (measured relative error 1e-8 at 6 sizes).
+instead (measured relative error 5e-9 at 4 sizes, the default, and
+6e-10 at 6 sizes).
+
+Coplanar pairs (zeta = 0). The same rule serves the direct kernels of a
+plane, with the depth of the subdivision limited: the outer integrand
+has only a logarithmic derivative singularity at the edges of the inner
+triangle, and the error of the self term falls 16 times per two levels
+(5e-3 with no subdivision, which is the 7-point outer rule of the
+single-plane solver, 1.5e-6 at the default depth 6). The layered model
+uses these kernels for the planes: the capacitance and the inductance
+between two planes across a gap d are differences between same-plane
+and cross-plane terms, and an error e of the near same-plane terms
+becomes about e h/(2 pi d) in them, h the mesh size.
 
 Moments. With u = rho - g_k and u' = rho' - g_h (g: centroids) the kernel
 routine returns, per pair of faces,
@@ -250,13 +262,27 @@ truncated as in section 4.
 The remainder decays as exp(-2 kappa (distance to the nearest interface
 beyond the gap model)) and as |q|^N exp(-2 N kappa d).
 
+Branch columns. A branch injects its current at two terminals of its
+plane, so its charge is a pair of point charges (their modal
+projection: the extra columns C_l of the charge matrix). The same
+decomposition applies with the face potentials of the terminals' faces
+in place of the RWG charge: the static kernels carry the extra columns
+[C_a, A_l], for the same-plane images and for the cross-plane terms.
+
 ## 9. Limitations (current)
 
 * The layered model covers two metallized planes across one homogeneous
   gap layer. Other stacks keep the half-space model per plane and plain
   modal cross blocks.
-* The lattice images of the z-offset terms use the 7-point samples, with
-  no near-wall corrections.
+* The wall images of the z-offset terms use the 7-point samples. For
+  the eight cells around the box the difference between the accurate
+  moments and that point rule is added for faces close to a wall
+  (mirrored source triangles, parity sx sy). Farther cells are not
+  corrected.
+* Far pairs are evaluated image by image. A radial table of the summed
+  images would remove the factor of the number of images. Not done.
+* Branches join points of one plane. A branch between the planes (a
+  bump) is not modelled yet.
 
 ## 10. Checks
 
