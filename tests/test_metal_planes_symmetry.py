@@ -27,9 +27,9 @@ def _prepare(model, num_threads, **options):
                                    **options)
 
 
-@pytest.fixture(scope='module')
-def prepared(num_threads):
-    return _prepare(MiniFlipChip(), num_threads)
+@pytest.fixture(scope='module', params=['half_space', 'layered'])
+def prepared(request, num_threads):
+    return _prepare(MiniFlipChip(), num_threads, static_model=request.param)
 
 
 def test_raw_system_is_symmetric(prepared):
@@ -56,11 +56,13 @@ def test_cross_plane_blocks_couple_the_planes(prepared):
     assert cross > 1e-3*np.linalg.norm(Z[first, first])
 
 
-def test_cross_plane_entries_match_slow_reference(prepared):
+def test_cross_plane_entries_match_slow_reference(num_threads):
     """Entries of the cross-plane block against a direct evaluation of
     the modal series (tensor Gauss projections, arbitrary-precision ABCD
-    transfer impedances)."""
+    transfer impedances). Half-space model: its cross blocks are the
+    plain modal series."""
     model = MiniFlipChip()
+    prepared = _prepare(model, num_threads, static_model='half_space')
     Z, _ = ie.assemble_metal_planes_system(prepared, FREQUENCY)
     low, high = prepared.plane_slices
     block = Z[low, high]
@@ -83,7 +85,8 @@ def test_cross_plane_entries_match_slow_reference(prepared):
 
 
 def test_mirrored_stack_permutes_the_plane_blocks(prepared, num_threads):
-    mirrored = _prepare(MiniFlipChip(swapped=True), num_threads)
+    mirrored = _prepare(MiniFlipChip(swapped=True), num_threads,
+                        static_model=prepared.static_model)
     Z, _ = ie.assemble_metal_planes_system(prepared, FREQUENCY)
     Zm, _ = ie.assemble_metal_planes_system(mirrored, FREQUENCY)
     N = prepared.num_bases
@@ -107,7 +110,8 @@ def test_mirrored_stack_permutes_the_plane_blocks(prepared, num_threads):
 
 
 def test_mirrored_stack_keeps_the_port_response(prepared, num_threads):
-    mirrored = _prepare(MiniFlipChip(swapped=True), num_threads)
+    mirrored = _prepare(MiniFlipChip(swapped=True), num_threads,
+                        static_model=prepared.static_model)
     ports = ['feed', 'top']
     a = ie.solve_metal_planes(prepared, FREQUENCY, port_branches=ports)
     b = ie.solve_metal_planes(mirrored, FREQUENCY, port_branches=ports)
