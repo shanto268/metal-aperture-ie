@@ -1,0 +1,271 @@
+# Two metal planes in the shielded layered cavity: derivation
+
+Working notes for the `flipchip` branch. They extend the single-plane
+formulation of the package (the Metal IE of the reference paper,
+arXiv:2612.07521, sections II to IV) to metal planes at several layer
+interfaces. Every formula used by the code is listed in section 10 with the
+test that checks it.
+
+Conventions are those of the package: time dependence exp(j omega t),
+cavity [0, a] x [0, b] x [0, c] with PEC walls, modes (m, n) with transverse
+wavenumber kappa = sqrt(kx^2 + ky^2), kx = m pi/a, ky = n pi/b, and the
+normalisation alpha of `cavity.enumerate_cavity_modes`.
+
+## 1. Setting
+
+Metal planes lie at heights z_1 < z_2 < ... < z_P, each at an interface
+between two layers. Plane p carries a surface current J_p expanded in RWG
+functions. The electric field integral equation on plane p reads
+
+    sum_q  E_tan[p <- q](J_q) = -E_inc,tan    on the metal of plane p,
+
+and Galerkin testing gives the block system of `metal_planes.py`, with
+blocks Z_pq between the RWGs of planes p and q.
+
+## 2. Spectral Green's function between two planes
+
+For one mode and one polarization (TE or TM) the stack is a cascade of
+transmission lines along z, shorted at z = 0 and z = c. A surface current
+on plane q is a shunt current source at the node z_q. The tangential field
+at plane p is the voltage at the node z_p. So the single-plane modal
+impedance (paper eq. (13)) becomes a transfer impedance,
+
+    Z[p, q] = V(z_p)/I(z_q),
+
+and the dyadic Green's function keeps the form of paper eq. (14) with these
+weights: D_pq = Z_TM[p, q] u u^T + Z_TE[p, q] v v^T.
+
+A layer of thickness t, propagation constant kz (Im kz <= 0) and
+characteristic admittance Y0 (TE: kz/(omega mu0), TM: omega eps/kz) is the
+two-port
+
+    y11 = y22 = -j Y0 cot(kz t) = Y0 (1 + E)/(1 - E),
+    y12 = y21 =  j Y0/sin(kz t) = -2 Y0 exp(-j kz t)/(1 - E),
+
+E = exp(-2 j kz t). The exponential forms do not overflow for evanescent
+modes. Nodal analysis on the layer interfaces:
+
+* admittance seen from an interface towards a wall, through one more
+  layer backed by Y: Y' = y11 - y12^2/(y11 + Y); a layer on a wall has
+  Y' = y11;
+* self impedance Z[q, q] = 1/(Y_down + Y_up), which is paper eq. (13);
+* voltage ratio across a source-free layer, away from the source:
+  V_far/V_near = -y12/(y11 + Y_beyond);
+* Z[p, q] = Z[q, q] times the ratios of the layers between q and p.
+
+Reciprocity (Z[p, q] = Z[q, p]) is a property of the network. The code
+computes the two entries by separate chains and the tests compare them.
+
+Charge kernel. A branch couples to the field through the charge of its
+terminal faces. As in the single-plane solver the scalar kernel between
+planes p and q has the modal weights alpha (Z_TM[p, q] - Z_TE[p, q])/kappa^2.
+
+## 3. Quasi-static asymptote of two planes across a gap
+
+Planes 0 and 1 at the two faces of a homogeneous gap of thickness d and
+permittivity eps_g. Outside the gap: eps_1 below plane 0, eps_2 above
+plane 1. For kappa -> infinity, kz -> -j kappa in every layer, the layers
+outside the gap look semi-infinite (E -> 0 there), and with
+c = coth(kappa d), s = sinh(kappa d) the two node equations are
+
+    TE:  kappa/(j omega mu0) [1 + c, -1/s; -1/s, 1 + c] V = I,
+    TM:  (j omega/kappa) [eps_1 + eps_g c, -eps_g/s;
+                          -eps_g/s, eps_2 + eps_g c] V = I.
+
+TE. det = (1 + c)^2 - 1/s^2 = 2 (1 + c), so
+
+    A_TE[p, p] = j omega mu0/(2 kappa),
+    A_TE[0, 1] = j omega mu0/(2 kappa) exp(-kappa d).
+
+TM. det = eps_1 eps_2 + eps_g (eps_1 + eps_2) c + eps_g^2. With
+t = exp(-2 kappa d), c = (1 + t)/(1 - t), and the reflection coefficients
+K_i = (eps_g - eps_i)/(eps_g + eps_i), q = K_1 K_2:
+
+    det (1 - t) = (eps_1 + eps_g)(eps_2 + eps_g)(1 - q t),
+
+    phi[0, 0] = (1 + K_2 t)/((eps_1 + eps_g)(1 - q t)),
+    phi[1, 1] = (1 + K_1 t)/((eps_2 + eps_g)(1 - q t)),
+    phi[0, 1] = 2 eps_g exp(-kappa d)/((eps_1 + eps_g)(eps_2 + eps_g)(1 - q t)),
+
+and the TM asymptote of the scalar (charge) part is (kappa/(j omega)) phi.
+
+Auxiliary weights of the Kummer transformation (`gap_static.layered_asymptote`):
+
+    A_TE as above,    A_TM = A_TE + (kappa/(j omega)) phi.
+
+As in the single-plane solver, the TM weight carries the vector term of
+the TE weight, so that the TE and TM parts combine into one
+vector-potential kernel. For unequal permittivities the exact O(1/kappa)
+term of Z_TM differs from it. The difference stays in the modal remainder,
+as upstream.
+
+Limits. d -> infinity: t -> 0, phi[p, p] -> 1/(eps_p' + eps_g), the two
+half-spaces of the single-plane solver, and phi[0, 1] -> 0. eps_1 = eps_2 =
+eps_g: K = 0, phi[0, 1] = exp(-kappa d)/(2 eps_g), a homogeneous medium.
+
+## 4. Image expansion
+
+1/(1 - q t) = sum_n q^n t^n, |q| < 1. Each term is exp(-kappa zeta)/kappa
+times a constant, and
+
+    exp(-kappa zeta)/(2 kappa)  <->  1/(4 pi sqrt(rho^2 + zeta^2))
+
+under the 2D Fourier transform. So the scalar kernels are sums of point
+charges at vertical offsets zeta_n: the images of the source in the two
+dielectric interfaces of the gap.
+
+    pair (p, p):  (s_pp/(4 pi eps0)) [1/rho + sum_{n >= 1} w_n/R_n],
+                  zeta_n = 2 n d,  w_n = q^n + K q^(n-1),
+                  K = K_2 for plane 0 and K_1 for plane 1,
+                  s_pp = 2 eps0/(eps_p' + eps_g);
+    pair (0, 1):  (s_01/(4 pi eps0)) sum_{n >= 0} w_n/R_n,
+                  zeta_n = (2 n + 1) d,  w_n = q^n,
+                  s_01 = 4 eps0 eps_g/((eps_1 + eps_g)(eps_2 + eps_g)),
+
+R_n = sqrt(rho^2 + zeta_n^2). The vector kernel has no images (non-magnetic
+layers): mu0/(4 pi R) at the offset |z_p - z_q|.
+
+Truncation. The series is cut at N terms with |q|^N <= tolerance. The
+Kummer decomposition is exact for any N, because the same N images are
+subtracted in the modal sum and restored in space. N only sets the decay
+of the remainder. For Si / vacuum / Si, q = 0.704 and a tolerance 1e-8
+keeps 53 images.
+
+Far field. Summing all images, s_pp (1 + sum_n w_n) = s_01 sum_n w_n =
+2 eps0/(eps_1 + eps_2): far from the source (rho >> d) both kernels are
+that of a charge at an interface between eps_1 and eps_2. The gap
+disappears, as it must (checked symbolically in the tests).
+
+## 5. Spatial form of the auxiliary kernel in the cavity
+
+The modal sum of exp(-kappa zeta)/(2 kappa) over the cavity modes is the
+free-space kernel 1/(4 pi R) summed over the images of the source in the
+four side walls. The images form a lattice in the 2a-by-2b cell with
+reflection parities (sx, sy), exactly as in the single-plane static
+completion, with R measured at the vertical offset zeta. Parities for the
+electric current: charges DD, x component ND, y component DN.
+
+So the operator restored in closed form is, for each pair of planes,
+
+    Z_static[p, q] = (s_pq/(j omega)) S[p, q] + j omega L[p, q],
+
+    S[p, q] = B_p^T P[p, q] B_q,
+    P[p, q](k, h) = 1/(4 pi eps0 A_k A_h) int_k int_h
+                    sum_n w_n sum_lattice (sx sy)/R_n,
+    L[p, q](i, j) = mu0/(4 pi) int int f_i . diag(sy, sx)-parity lattice sum
+                    of 1/R at the offset |z_p - z_q| . f_j,
+
+with B_p = [C_a, A_l] the face incidence of the RWG charges and of the
+terminal charges of the branches of plane p. For p = q the n = 0 direct
+term and its lattice are the single-plane static completion, unchanged.
+
+## 6. Ewald sum with a vertical offset
+
+1/R = erfc(eta R)/R + erf(eta R)/R. The first part is summed over the
+lattice in real space. The second is smooth and is summed over the cavity
+modes. Its 2D Fourier transform at the offset zeta is (2 pi/g) E(g, zeta),
+
+    E(g, zeta) = [exp(-g zeta) erfc(g/(2 eta) - eta zeta)
+                  + exp(g zeta) erfc(g/(2 eta) + eta zeta)]/2,
+
+which reduces to erfc(g/(2 eta)) at zeta = 0 (the single-plane weight).
+At the reciprocal cutoff of the single-plane sum E stays at the level of
+erfc(g/(2 eta)) for every zeta, so the same cutoff is used. The code evaluates E with erfcx to avoid
+exp(g zeta) overflow (`gap_static.screened_spectrum`).
+
+Reciprocal coefficients: those of `static_images._make_modes` with
+erfc(g/(2 eta)) replaced by sum_n w_n E(g, zeta_n).
+
+Real space, after the split, with F(rho) = sum_n w_n erfc(eta R_n)/R_n:
+
+    direct cell:   sum_n w_n/R_n  -  sum_n w_n erf(eta R_n)/R_n,
+    other cells:   parity times F(rho_cell).
+
+The first term of the direct cell is the only part that is not smooth on
+the scale of the mesh. It gets the accurate integration of section 7. The
+erf term and the other cells are sampled on the 7-point rule of the faces,
+as upstream does for the wall images, through radial tables of
+-sum_n w_n erf(eta R_n)/R_n and of F.
+
+## 7. Galerkin integrals of the direct cell
+
+I(k, h; zeta) = int_k int_h 1/sqrt(|rho - rho'|^2 + zeta^2) dS dS', and
+the same with the linear RWG weights.
+
+The inner integral is analytic (upstream `intG_Fabbri` and the edge terms
+of `integral_1_R_tri_RWG`): Phi(rho) = int_h dS'/R is the potential of a
+uniformly charged triangle seen at height zeta. Since d Phi/d zeta =
+-Omega, the solid angle of the triangle, Phi drops by 2 pi zeta inside the
+projection of h and not outside. Phi therefore has a kink along the
+projected edges of h, smoothed over a width zeta. The capacitance of an
+overlap and the inductance of a plate pair come from the difference
+I(k, h; 0) - I(k, h; zeta) = 2 pi zeta (overlap area) + ..., so an error of
+the outer rule near these edges is an error of the parallel-plate term
+itself.
+
+Outer rule. The outer triangle is subdivided recursively (4 congruent
+children) until every sub-triangle T satisfies
+
+    size(T) <= theta delta(T),
+    delta(T) = sqrt(max(0, dist2D(centre of T, edges of h) - radius(T))^2
+                    + zeta^2),
+
+a lower bound of the 3D distance from T to the edges of h. Each accepted
+sub-triangle uses the 7-point rule. Sub-triangles deep inside or far
+outside the projection are accepted early. The depth is bounded by
+log2(size/(theta zeta)).
+
+Far pairs and far images. When the 3D distance between the two triangles
+exceeds a fixed multiple of their size the 7-by-7 point rule is used
+instead (measured relative error 1e-8 at 6 sizes).
+
+Moments. With u = rho - g_k and u' = rho' - g_h (g: centroids) the kernel
+routine returns, per pair of faces,
+
+    m00 = int int 1/R,  m10 = int int u/R,  m01 = int int u'/R,
+    m11 = int int u . u'/R,
+
+and an RWG half c (rho - v) on face k against c' (rho' - v') on face h
+contributes c c' [m11 - (v - g_k) . m01 - (v' - g_h) . m10
++ (v - g_k) . (v' - g_h) m00]. Centroid-relative moments avoid the
+cancellation of absolute coordinates.
+
+Independent check of m00 (tests only). For a radial kernel g(rho) with
+(1/rho)(rho H')' = g the two area integrals reduce to line integrals over
+the edges,
+
+    int_k int_h g dS dS' = - sum_ij (n_i . n'_j) int_{e_i} int_{e'_j} H dl dl',
+
+n the outward in-plane normals. For g = 1/R: H = R - zeta ln(R + zeta),
+smooth for zeta > 0.
+
+## 8. Remainder and assembly
+
+W[p, q] = Z[p, q] - A[p, q] for both polarizations, with A of section 3
+truncated as in section 4.
+
+    Z_pq = B_p^T diag(alpha W_TE[p, q], alpha W_TM[p, q]) B_q
+           + (s_pq/(j omega)) S[p, q] + j omega L[p, q].
+
+The remainder decays as exp(-2 kappa (distance to the nearest interface
+beyond the gap model)) and as |q|^N exp(-2 N kappa d).
+
+## 9. Limitations (current)
+
+* The layered model covers two metallized planes across one homogeneous
+  gap layer. Other stacks keep the half-space model per plane and plain
+  modal cross blocks.
+* The lattice images of the z-offset terms use the 7-point samples, with
+  no near-wall corrections.
+
+## 10. Checks
+
+| formula | check |
+|---|---|
+| y11, y12, nodal recursion (section 2) | `tests/test_plane_spectral.py`: 60-digit ABCD cascade (mpmath), reciprocity, single-plane limit, vanishing gap |
+| A_TE, A_TM, phi (section 3) | `tests/test_gap_static_derivation.py`: sympy solution of the two-node network; high-kt limit of `plane_impedance` |
+| image weights, scales, truncation (section 4) | same file: sympy series coefficients; closed form vs truncated sum |
+| E(g, zeta) (section 6) | same file: mpmath Hankel transform of erf(eta R)/R |
+| H (section 7) | `tests/test_offset_kernels.py`: sympy radial Laplacian; kernels vs the line-integral form |
+| moments and the static operators (sections 5 to 7) | `tests/test_offset_kernels.py`, `tests/test_static_gap.py`: subdivided quadrature and brute-force modal sums |
+| Kummer decomposition (section 8) | `tests/test_metal_planes_static.py`: cutoff independence and agreement with the uncompleted series at large cutoff (T4) |
