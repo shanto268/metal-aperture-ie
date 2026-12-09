@@ -288,6 +288,15 @@ def test_thin_gap_needs_the_images(num_threads):
     assert change['gap_images'] < 1e-7
 
 
+def test_images_follow_the_lower_of_the_two_cutoffs(num_threads):
+    """With unequal cutoffs the modes left out start at the lower one,
+    (n_max + 1) pi/b here, and the images have to reach that far."""
+    case = TinySlots(gap=0.5*UM)
+    Y_low = port_admittance(case, num_threads, cutoff=(48, 12))
+    Y_high = port_admittance(case, num_threads, cutoff=(48, 40))
+    assert relative(Y_low, Y_high) < 1e-7
+
+
 def test_images_agree_with_the_converged_half_space_model(num_threads):
     """Gap of 10 um: the half-space model at a cutoff that resolves the
     gap against the image series at a low cutoff."""
