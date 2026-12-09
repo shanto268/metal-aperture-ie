@@ -279,6 +279,37 @@ def test_reversed_bump_is_the_same_element(num_threads):
     assert abs(currents[0].real) < 1e-9*abs(currents[0].imag)
 
 
+def test_distributed_terminals_of_a_bump(num_threads):
+    """Terminals spread along a segment: the faces it crosses, weighted
+    by the fractions of its length in each. The column of the bump and
+    its own entry are the same combinations of those of bumps at the
+    single faces."""
+    case = TwoPlateBox(gap=10*UM)
+    meshes = case.meshes()
+    z1, z2 = case.z_planes
+    segment = ((250*UM, 230*UM), (330*UM, 262*UM))
+    spread = ie.LumpedBranch('spread', (*segment[0], z1), (*segment[0], z2),
+                             start_segment=segment, end_segment=segment)
+
+    def system(branches):
+        prepared = ie.prepare_metal_planes(
+            meshes, case.stack, branches, m_max=12, n_max=12,
+            num_threads=num_threads)
+        return prepared, ie.assemble_metal_planes_system(prepared, 150e9)[0]
+    prepared, Z = system([spread])
+    N = prepared.num_bases
+    terminal = prepared.terminals[0]
+    faces, weights = terminal.start_faces, terminal.start_weights
+    assert faces.size >= 3 and abs(weights.sum()-1) < 1e-12
+    assert np.array_equal(faces, terminal.end_faces)
+    centres = meshes[0].P[meshes[0].FP[faces-1]-1][:, :, :2].mean(axis=1)
+    _, single = system([ie.LumpedBranch(f'bump {k}', (*xy, z1), (*xy, z2))
+                        for k, xy in enumerate(centres)])
+    scale = np.abs(Z[:, N]).max()
+    assert np.abs(Z[:N, N]-single[:N, N:] @ weights).max() < 1e-10*scale
+    assert abs(Z[N, N]-weights @ single[N:, N:] @ weights) < 1e-10*scale
+
+
 def test_bump_terminals_must_lie_on_the_metal(num_threads):
     case = TinyFlipChip()
     z1, z2 = case.z_planes
