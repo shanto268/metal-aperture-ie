@@ -47,6 +47,7 @@ the second, with no field of its own beyond its series impedance).
 With one metal plane the system is that of metal.py.
 """
 
+import dataclasses
 import time
 from dataclasses import dataclass, field
 
@@ -55,6 +56,7 @@ import scipy.linalg
 import scipy.sparse as sp
 
 from . import kernels
+from . import bumps as bump_model
 from .assembly import (ASSEMBLY_TIMINGS, SOLVE_TIMINGS, Stopwatch,
                        symmetrize_in_place)
 from .cavity import enumerate_cavity_modes
@@ -123,6 +125,7 @@ class MetalPlanesPrepared:
     terminals: list
     branch_planes: np.ndarray   # stack index of the plane of every start
     branch_end_planes: np.ndarray           # and of every end terminal
+    bump_ties: object           # bumps.BumpTies, None without bumps
     num_threads: int
     timings: dict = field(default_factory=dict)
     static_model: str = 'half_space'
@@ -201,7 +204,7 @@ def prepare_metal_planes(meshes, stack, branches, m_max=DEFAULT_MODE_CUTOFF,
                          integration_order=12, phase_threshold=1.0,
                          image_tolerance=1e-8,
                          maximum_terminal_distance=0.0, static_model=None,
-                         near_field=None):
+                         near_field=None, bumps=None):
     """Frequency-independent preparation of the multi-plane metal solver.
 
     meshes: one TriMesh per plane of the stack, at stack.z_planes (None
@@ -209,6 +212,8 @@ def prepare_metal_planes(meshes, stack, branches, m_max=DEFAULT_MODE_CUTOFF,
     walls); branches: LumpedBranch list, terminals given as (x, y, z)
     when several planes carry metal (start and end on different planes:
     a branch without a field of its own, which may be vertical).
+    bumps: Bump list, round posts between the two metallized planes,
+    each cut along the same polygon at the post (bump_polygon).
     static_model, near_field: see STATIC_MODELS and NEAR_FIELDS. The other
     options are those of prepare_metal; image_tolerance also truncates
     the z-image series of the layered model.
@@ -268,10 +273,18 @@ def prepare_metal_planes(meshes, stack, branches, m_max=DEFAULT_MODE_CUTOFF,
                                                branch.name)
     between = branch_planes != branch_end_planes
 
+    bumps = list(bumps or ())
+    if bumps and not across_one_layer:
+        raise ValueError('InvalidOption: bumps need two metallized planes '
+                         'across one layer.')
     planes, terminals, first = [], [None]*len(branches), 0
-    bump_ends = {}
+    bump_ends, rims, caps = {}, [], []
     for p in metallized:
         mesh = meshes[p]
+        if bumps:
+            mesh, rim, cap = bump_model.activate_rims(mesh, bumps)
+            rims.append(rim)
+            caps.append(cap)
         z = stack.z_planes[p]
         background = stack.single_plane(p)
         projection = prepare_metal_projection(
@@ -351,11 +364,23 @@ def prepare_metal_planes(meshes, stack, branches, m_max=DEFAULT_MODE_CUTOFF,
             start_distance=start_distance, end_distance=end_distance,
             start_faces=start_faces, start_weights=start_weights,
             end_faces=end_faces, end_weights=end_weights)
+    bump_ties = None
+    if bumps:
+        low, high = planes
+        meshes = list(meshes)
+        meshes[low.index], meshes[high.index] = low.mesh, high.mesh
+        bump_ties = bump_model.tie_rims(
+            bumps, (low.mesh, high.mesh), rims, caps,
+            (low.rows.start, high.rows.start),
+            stack.z_planes[high.index]-stack.z_planes[low.index],
+            (stack.dim_x, stack.dim_y))
+        bump_ties = dataclasses.replace(bump_ties, lines=bump_model.rim_lines(
+            bump_ties, planes, modal.modes.kappa))
     return MetalPlanesPrepared(
         meshes=meshes, stack=stack, branches=branches, modal=modal,
         planes=tuple(planes), terminals=terminals,
         branch_planes=branch_planes, branch_end_planes=branch_end_planes,
-        num_threads=num_threads,
+        bump_ties=bump_ties, num_threads=num_threads,
         timings=timings, static_model=static_model, near_field=near_field,
         gap_static=gap_static)
 
@@ -466,8 +491,31 @@ def _charge_block(charge_p, charge_q, weights, columns, mode_block_size=64):
     return out
 
 
+def _bump_modal(prepared, frequency):
+    """(Z_TE, Z_TM) between the two metallized planes and k^2 of the gap
+    at a frequency, for the modal terms of the bumps."""
+    ids = [plane.index for plane in prepared.planes]
+    Z_TE, Z_TM = plane_impedance(prepared.modal, frequency)
+    k2_gap = (2*np.pi*frequency)**2*MU0*prepared.planes[0].eps_above
+    return (Z_TE[np.ix_(ids, ids)], Z_TM[np.ix_(ids, ids)]), k2_gap
+
+
+def bump_inductance(prepared, frequency):
+    """Partial inductances [H] of the strips of the bumps at a frequency,
+    K-by-K in the order of prepared.bump_ties: those of free space, the
+    images in the side walls and the modal remainder of the box."""
+    ties = prepared.bump_ties
+    modes = prepared.modal.modes
+    impedances, k2_gap = _bump_modal(prepared, frequency)
+    z = prepared.stack.z_planes
+    gap = z[prepared.planes[1].index]-z[prepared.planes[0].index]
+    return ties.inductance+bump_model.strip_modal_inductance(
+        ties, modes.alpha, modes.kappa, impedances, 2*np.pi*frequency,
+        k2_gap, gap)
+
+
 def assemble_metal_planes_system(prepared, frequency, timings=None,
-                                 symmetrize=True):
+                                 symmetrize=True, tie=True):
     """System matrix (Fortran order) and right-hand side [0; V_s] of the
     multi-plane metal problem at one frequency.
 
@@ -475,7 +523,9 @@ def assemble_metal_planes_system(prepared, frequency, timings=None,
     computed once and mirrored, and the matrix is symmetrized as in
     metal.assemble_metal_system. symmetrize=False: every block is
     computed on its own and nothing is symmetrized (a check of the
-    reciprocity of the assembly). timings: as in assemble_metal_system.
+    reciprocity of the assembly). tie=False: the half-RWGs of the rims
+    of the bumps are left untied, without the strips (a check of their
+    entries). timings: as in assemble_metal_system.
     """
     watch = Stopwatch(timings)
     N, Nb = prepared.num_bases, prepared.num_branches
@@ -496,6 +546,10 @@ def assemble_metal_planes_system(prepared, frequency, timings=None,
                          plane_p.projection.rows, plane_q.projection.rows,
                          np.concatenate([modes.alpha*W_TE[p, q],
                                          modes.alpha*W_TM[p, q]]))
+    ties = prepared.bump_ties
+    if ties is not None:
+        bump_model.rim_face_charges(Z, planes, ties, modes.alpha,
+                                    modes.kappa, W_TE, W_TM)
     watch.lap('modal_congruence_seconds')
     # Static completion of every plane (the two half-spaces adjacent to
     # it), then the z images and the cross-plane terms of the layered
@@ -555,6 +609,18 @@ def assemble_metal_planes_system(prepared, frequency, timings=None,
     Z[N:, N:] = (0.5*(columns[N:]+columns[N:].T) if symmetrize
                  else columns[N:])
     Z[N:, N:] += np.diag(series_impedance(prepared.branches, frequency))
+    if ties is not None and tie:
+        impedances, k2_gap = _bump_modal(prepared, frequency)
+        z = prepared.stack.z_planes
+        bump_model.tie_system(
+            Z, ties, omega,
+            bump_model.strip_modal_inductance(
+                ties, modes.alpha, modes.kappa, impedances, omega, k2_gap,
+                z[planes[1].index]-z[planes[0].index]),
+            bump_model.strip_charge_coupling(
+                planes, ties, modes.alpha, modes.kappa, impedances, omega,
+                k2_gap, z[planes[1].index]-z[planes[0].index], N,
+                Z.shape[0]))
     watch.lap('branch_seconds')
     if symmetrize:
         symmetrize_in_place(Z, prepared.num_threads)
@@ -622,6 +688,9 @@ def solve_metal_planes(prepared, frequency, port_branches=None,
                                         np.finfo(float).tiny))
     del Z
     watch.lap('diagnostics_seconds')
+    ties = prepared.bump_ties
+    if ties is not None:
+        bump_model.expand_ties(solution, ties)
     branch_current = solution[N:]
     branch_voltage = source_voltage-series_impedance(
         prepared.branches, frequency)*branch_current

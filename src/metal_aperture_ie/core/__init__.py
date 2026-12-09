@@ -30,9 +30,12 @@ from .metal import (MetalPrepared, MetalSolution, assemble_metal_system,
 from .aperture import (AperturePrepared, ApertureSolution,
                        assemble_aperture_system, prepare_aperture,
                        solve_aperture)
+from .bumps import (Bump, BumpTies, bump_polygon, polygon_capacity,
+                    strip_inductance, strip_wall_images)
 from .metal_planes import (MetalPlanesPrepared, MetalPlanesSolution,
                            assemble_metal_planes_system,
-                           prepare_metal_planes, solve_metal_planes)
+                           bump_inductance, prepare_metal_planes,
+                           solve_metal_planes)
 from .sweep import SweepResult, solve_sweep
 from .fields import reconstruct_face_density
 from .mesh import (StlInfo, TriMesh, add_wall_edges, build_tri_mesh,
@@ -63,5 +66,8 @@ __all__ = ['MetalPrepared', 'MetalSolution', 'assemble_metal_system',
            'MetalPlanesSolution', 'assemble_metal_planes_system',
            'GapStatic', 'plane_incidences', 'prepare_gap_static',
            'prepare_static_direct_adaptive',
-           'prepare_metal_planes', 'solve_metal_planes', 'GapImages',
+           'bump_inductance', 'prepare_metal_planes', 'solve_metal_planes',
+           'GapImages',
+           'Bump', 'BumpTies', 'bump_polygon', 'polygon_capacity',
+           'strip_inductance', 'strip_wall_images',
            'gap_image_series', 'layered_asymptote', 'screened_spectrum']
