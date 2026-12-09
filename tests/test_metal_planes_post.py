@@ -36,7 +36,7 @@ import metal_aperture_ie.core as ie
 
 from flipchip_cases import UM, PostedPlates
 from reference_cavity import mixed_element_wavenumbers
-from reference_modal import homogeneous_entry
+from reference_modal import face_average, homogeneous_entry
 from reference_post import (box_strip_inductance, polygon_post_mesh, post_mesh,
                             post_wavenumbers, strip_images_reference,
                             strip_inductance_reference)
@@ -381,3 +381,67 @@ def test_post_with_silicon_chips_needs_the_coupling_to_the_charges(
         return 0*G, vertical
     monkeypatch.setattr(bumps, 'vertical_kernels', without_coupling)
     assert not zeros()
+
+
+def test_strips_couple_to_the_terminal_charges_of_a_branch(num_threads,
+                                                           monkeypatch):
+    """With dielectric chips the strips see every charge of the planes
+    through G, those of the terminals of a branch too. Entries between
+    a branch and the ties, minus what they are without G, against a slow
+    sum over the modes: charge of the terminal faces, G between its
+    plane and the two ends of the strip, average of psi on the edge."""
+    import metal_aperture_ie.core.bumps as bumps
+    from metal_aperture_ie.core.planes import plane_impedance
+    case = PostedPlates(10*UM, gap=10*UM, eps=(11.7, 1.0, 4.0))
+    z1, z2 = case.z_planes
+    branches = case.branches()+[ie.LumpedBranch(
+        'slot', (330*UM, 262*UM, z1), (352*UM, 262*UM, z1))]
+    prepared = ie.prepare_metal_planes(
+        case.meshes(), case.stack, branches, m_max=12, n_max=12,
+        num_threads=num_threads, bumps=[case.bump])
+    frequency = 150e9
+    omega = 2*np.pi*frequency
+    ties, N = prepared.bump_ties, prepared.num_bases
+    with_G, _ = ie.assemble_metal_planes_system(prepared, frequency)
+    kernels = bumps.vertical_kernels
+
+    def without_coupling(*args):
+        G, vertical = kernels(*args)
+        return 0*G, vertical
+    monkeypatch.setattr(bumps, 'vertical_kernels', without_coupling)
+    without_G, _ = ie.assemble_metal_planes_system(prepared, frequency)
+    found = (with_G-without_G)[N:, ties.lower]
+
+    modes = prepared.modal.modes
+    tm = modes.is_tm
+    kx, ky, kappa, alpha = (v[tm] for v in (modes.kx, modes.ky, modes.kappa,
+                                             modes.alpha))
+    ids = [plane.index for plane in prepared.planes]
+    Z_TE, Z_TM = (Z[np.ix_(ids, ids)][:, :, tm]
+                  for Z in plane_impedance(prepared.modal, frequency))
+    k2 = (omega/C0)**2                          # vacuum in the gap
+    G = Z_TM*k2/(kappa**2-k2)+Z_TE
+    edge = np.zeros((ties.lower.size, kappa.size))
+    for k, (start, end) in enumerate(ties.segments):
+        for sign in (-1, 1):
+            phase = kx*start[0]+sign*ky*start[1]
+            turn = 0.5*(kx*(end[0]-start[0])+sign*ky*(end[1]-start[1]))
+            edge[k] -= 0.5*sign*np.cos(phase+turn)*np.sinc(turn/np.pi)
+    # The lower end of a strip is left by the current that goes up.
+    edge *= -ties.up[:, None]
+    expected = np.zeros(found.shape, dtype=complex)
+    for b, terminal in enumerate(prepared.terminals):
+        ends = ((prepared.branch_planes[b], terminal.start_faces,
+                 -terminal.start_weights),
+                (prepared.branch_end_planes[b], terminal.end_faces,
+                 terminal.end_weights))
+        for plane_id, faces, weights in ends:
+            p = ids.index(plane_id)
+            charge = sum(w*face_average(prepared.meshes[plane_id], f-1, kx,
+                                        ky, 24) for f, w in zip(faces,
+                                                                weights))
+            expected[b] += edge @ (alpha*charge*(G[p, 0]-G[p, 1])/kappa**2)
+    scale = np.abs(expected).max(axis=1)
+    assert np.all(scale > 1e-6*np.abs(with_G[N:, ties.lower]).max())
+    assert np.all(np.abs(found-expected).max(axis=1) < 1e-8*scale)
+
