@@ -117,8 +117,9 @@ def test_solid_third_plane_is_a_lid(num_threads):
 
 def test_solid_middle_plane_separates_the_outer_ones(num_threads):
     """Three planes, the middle one solid: the apertures of the outer
-    planes do not see each other, and the lower plane is the single
-    plane solver under a lid."""
+    planes do not see each other. The lower plane is the single plane
+    solver under a lid, the upper one the single plane solver in the box
+    that starts at the solid plane."""
     case = TinySlots()
     z1, z2 = case.z_planes
     z3 = z2+12*UM
@@ -144,6 +145,19 @@ def test_solid_middle_plane_separates_the_outer_ones(num_threads):
                                    num_threads=num_threads)
     K_lid, _ = ie.assemble_aperture_system(upstream, FREQUENCY)
     assert relative(K[:N0, :N0], K_lid[:N0, :N0]) < 1e-12
+    top = three.dim_z
+    above = ie.LayeredBackground(
+        dim_x=case.box[0], dim_y=case.box[1], dim_z=top-z2, z_metal=z3-z2,
+        layers=[ie.Layer(0.0, z3-z2, three.layers[2].eps_r, 'upper chip'),
+                ie.Layer(z3-z2, top-z2, three.layers[3].eps_r, 'beyond')])
+    raised = ie.prepare_aperture(
+        complement_mesh(*case.upper_lines, case.upper_pads, z3-z2), above,
+        branches=[ie.LumpedBranch('top', (27*UM, 25*UM), (33*UM, 25*UM),
+                                  R=50.0, role='load')],
+        m_max=CUTOFF[0], n_max=CUTOFF[1], num_threads=num_threads)
+    K_raised, _ = ie.assemble_aperture_system(raised, FREQUENCY)
+    N = prepared.num_bases
+    assert relative(K[N0:N, N0:N], K_raised[:N-N0, :N-N0]) < 1e-12
 
 
 @pytest.fixture(scope='module', params=['half_space', 'gap_images'])
