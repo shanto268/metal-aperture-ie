@@ -29,14 +29,17 @@ def port_admittance(case, num_threads, cutoff=CUTOFF, frequency=FREQUENCY,
 
 def test_one_plane_is_the_single_plane_solver(num_threads):
     """A stack with one plane, upstream options: same matrix as
-    aperture.py."""
+    aperture.py, series elements of the branch included."""
     case = TinySlots()
     mesh = case.aperture_meshes()[0]
     stack = ie.PlaneStack(dim_x=case.box[0], dim_y=case.box[1],
                           dim_z=case.stack.dim_z,
                           z_planes=case.z_planes[:1],
                           layers=case.stack.layers)
-    branches = case.branches()[:1]
+    feed = case.branches()[0]
+    branches = [ie.LumpedBranch('feed', feed.start, feed.end,
+                                source_voltage=1.0, R=30.0, L=2e-10,
+                                role='feed')]
     upstream = ie.prepare_aperture(mesh, stack.single_plane(0),
                                    branches=branches, m_max=CUTOFF[0],
                                    n_max=CUTOFF[1], num_threads=num_threads)
@@ -169,6 +172,22 @@ def test_reciprocity_and_residual(prepared):
     assert abs(Y[0, 1]) > 1e-6*np.abs(Y).max()      # the planes couple
     assert solution.relative_residual < 1e-10
     assert solution.symmetry_error < 1e-13
+
+
+def test_load_on_the_other_plane_dissipates(num_threads):
+    """The 50 ohm of 'top' are the only loss: the input impedance of
+    'feed' has a positive real part, and the power into the feed is the
+    power in the load."""
+    case = TinySlots()
+    prepared = ie.prepare_aperture_planes(
+        case.aperture_meshes(), case.stack, case.branches(),
+        m_max=CUTOFF[0], n_max=CUTOFF[1], num_threads=num_threads)
+    solution = ie.solve_aperture_planes(prepared, FREQUENCY)
+    feed, top = solution.branch_current
+    delivered = (1.0*np.conj(feed)).real
+    assert solution.input_impedance[0].real > 0
+    assert delivered > 0
+    assert abs(delivered-50.0*abs(top)**2) < 1e-9*delivered
 
 
 def test_lossless_structure_has_a_reactive_admittance(num_threads):
