@@ -368,3 +368,65 @@ class CoveredCPW:
                 [[self.y_strip+(z1,)]],
                 [[(0.0, self.y_ground[0], z1),
                   (self.y_ground[1], self.box[1], z1)]])
+
+
+def holed_plane(box, cells, polygon, z, cap=True):
+    """TriMesh of the rectangle in contact with the walls, cut along a
+    polygon (vertices n x 2, counterclockwise): rings of n nodes around
+    the polygon, each wider by 1 + 2 pi/n and turned by half a sector,
+    then the nodes of the nx-by-ny grid. cap=True: the inside of the
+    polygon is a patch of its own (a fan of n faces with its own nodes
+    on the polygon); cap=False: a hole."""
+    from scipy.spatial import Delaunay
+
+    polygon = np.asarray(polygon, dtype=float)
+    n = len(polygon)
+    centre = polygon.mean(axis=0)
+    spokes = polygon-centre
+    spacing = min(box[0]/cells[0], box[1]/cells[1])
+    rings, radius, turn = [polygon], np.hypot(*spokes[0]), 0.0
+    angles = np.arctan2(spokes[:, 1], spokes[:, 0])
+    while 2*np.pi*radius/n < 0.7*spacing:
+        radius *= 1+2*np.pi/n
+        turn += np.pi/n
+        rings.append(centre+radius*np.column_stack(
+            [np.cos(angles+turn), np.sin(angles+turn)]))
+    xs = np.linspace(0, box[0], cells[0]+1)
+    ys = np.linspace(0, box[1], cells[1]+1)
+    X, Y = np.meshgrid(xs, ys, indexing='ij')
+    grid = np.column_stack([X.ravel(), Y.ravel()])
+    grid = grid[np.hypot(*(grid-centre).T) > radius+0.6*spacing]
+    points = np.vstack(rings+[grid])
+    triangles = Delaunay(points).simplices
+    triangles = triangles[~np.all(triangles < n, axis=1)]
+    if cap:
+        first = len(points)
+        fan = [(first+k, first+(k+1) % n, first+n) for k in range(n)]
+        points = np.vstack([points, polygon, centre])
+        triangles = np.vstack([triangles, fan])
+    nodes = np.column_stack([points, np.full(len(points), z)])
+    return ie.build_tri_mesh(nodes, triangles+1, wall_box=box)
+
+
+class PostedPlates(TwoPlateBox):
+    """TwoPlateBox with a round post between the planes, each plane cut
+    along the polygon that stands for its footprint (the inside is a
+    patch of its own, the cap; cap=False leaves a hole), and a probe
+    branch between the planes to look at the modes of the gap."""
+
+    def __init__(self, radius, sides=8, centre=(300*UM, 250*UM),
+                 probe=(140*UM, 250*UM), **options):
+        options.setdefault('eps', (1.0, 1.0, 1.0))
+        super().__init__(**options)
+        self.radius, self.centre, self.probe = radius, centre, probe
+        self.polygon = ie.bump_polygon(centre, radius, sides)
+        self.bump = ie.Bump('post', centre, radius)
+
+    def meshes(self, cap=True):
+        return [holed_plane(self.box, self.cells, self.polygon, z, cap)
+                for z in self.z_planes]
+
+    def branches(self):
+        z1, z2 = self.z_planes
+        return [ie.LumpedBranch('probe', (*self.probe, z1), (*self.probe, z2),
+                                source_voltage=1.0)]

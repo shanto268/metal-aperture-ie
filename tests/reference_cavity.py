@@ -102,7 +102,7 @@ def eigenvalue_crossings(reactance, f_min, f_max, points, tolerance=1e-12):
             for i in range(points-1) if values[i] < 0 < values[i+1]]
 
 
-def mixed_element_wavenumbers(mesh):
+def mixed_element_wavenumbers(mesh, terminal=None, branch_length=0.0):
     """Squared wavenumbers kt^2 of the plate cavity by lowest-order mixed
     finite elements on a TriMesh: K x = kt^2 M x with K = C^T A^-1 C (C:
     face-edge incidence of the RWGs, A: face areas) and M the Gram matrix
@@ -112,6 +112,11 @@ def mixed_element_wavenumbers(mesh):
     than the mesh obey these equations: the potential difference is the
     local charge times d/eps and the tangential field the local current
     times j omega mu d.
+
+    terminal = (zero-based faces, weights): a branch from plate to plate
+    (a bump) that takes its current from these faces adds one column to
+    C and one unknown of mass branch_length = L/(mu0 d), L its series
+    inductance (0: the unknown is eliminated).
     """
     import scipy.linalg
 
@@ -135,5 +140,18 @@ def mixed_element_wavenumbers(mesh):
                 M[i, j] += sign_i*sign_j/(4*area)*(
                     (centre-v_i) @ (centre-v_j)+spread)
     C = mesh.Matrix_C[:, mesh.active_edges-1].toarray()
-    K = C.T @ (C/mesh.face_areas[:, None])
-    return scipy.linalg.eigh(K, M, eigvals_only=True)
+    if terminal is None:
+        K = C.T @ (C/mesh.face_areas[:, None])
+        return scipy.linalg.eigh(K, M, eigvals_only=True)
+    faces, weights = terminal
+    column = np.zeros((mesh.num_faces, 1))
+    column[np.asarray(faces), 0] = weights
+    E = np.hstack([C, column])
+    K = E.T @ (E/mesh.face_areas[:, None])
+    if branch_length == 0:
+        reduced = K[:N, :N]-np.outer(K[:N, N], K[N, :N])/K[N, N]
+        return scipy.linalg.eigh(reduced, M, eigvals_only=True)
+    mass = np.zeros((N+1, N+1))
+    mass[:N, :N] = M
+    mass[N, N] = branch_length
+    return scipy.linalg.eigh(K, mass, eigvals_only=True)
