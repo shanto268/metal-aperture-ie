@@ -209,6 +209,21 @@ def test_bump_needs_its_footprint_on_both_planes(num_threads):
             case.branches(), m_max=6, n_max=6, num_threads=num_threads,
             bumps=[ie.Bump('post', (305*UM, 250*UM), 16*UM)])
 
+    def shrunk(mesh):
+        """The cap drawn in by a tenth: a slot is left around it."""
+        centre = np.array(case.centre)
+        inside = np.hypot(*(mesh.face_barycentres[:, :2]
+                            - centre).T) < 0.8*case.radius
+        nodes = np.unique(mesh.FP[inside]-1)
+        P = mesh.P.copy()
+        P[nodes, :2] = centre+0.9*(P[nodes, :2]-centre)
+        return ie.build_tri_mesh(P, mesh.FP, wall_box=case.box)
+    with pytest.raises(ValueError, match='BumpMismatch'):
+        ie.prepare_metal_planes(
+            [shrunk(mesh) for mesh in case.meshes()], case.stack,
+            case.branches(), m_max=6, n_max=6, num_threads=num_threads,
+            bumps=[case.bump])
+
 
 # -- physics --------------------------------------------------------------
 

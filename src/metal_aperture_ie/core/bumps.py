@@ -343,13 +343,13 @@ def strip_charge_coupling(planes, ties, alpha, kappa, impedances, omega,
 def strip_modal_inductance(ties, alpha, kappa, impedances, omega, k2_gap,
                            gap):
     """Partial inductances [H] of the strips at a frequency, minus the
-    static ones of free space: sum over the modes of the kernel of the
-    vertical currents over j omega, minus mu0 F,
-    F = (kt d - 1 + exp(-kt d))/kt^3 the transform of the filament
-    formula."""
+    static ones of free space, between the currents up the strips: sum
+    over the modes of the kernel of the vertical currents over j omega,
+    minus mu0 F, F = (kt d - 1 + exp(-kt d))/kt^3 the transform of the
+    filament formula."""
     _, vertical = vertical_kernels(kappa, impedances, omega, k2_gap, gap)
     free = (kappa*gap-1+np.exp(-kappa*gap))/kappa**3
-    edge = ties.lines[0][:ties.lower.size]
+    edge = ties.up[:, None]*ties.lines[0][:ties.lower.size]
     return (edge*(alpha*(vertical/(1j*omega)-MU0*free))) @ edge.T
 
 
@@ -373,8 +373,8 @@ def tie_system(Z, ties, omega, modal_inductance=0.0, charge_coupling=None):
     lower, upper = ties.lower, ties.upper
     _tie_rows(Z, ties)
     _tie_rows(Z.T, ties)
-    strips = 1j*omega*np.outer(ties.up, ties.up)*ties.inductance
-    strips = strips+1j*omega*modal_inductance
+    strips = 1j*omega*np.outer(ties.up, ties.up)*(ties.inductance
+                                                  + modal_inductance)
     if charge_coupling is not None:
         V = charge_coupling.copy()
         _tie_rows(V, ties)
