@@ -414,6 +414,93 @@ electric field of the slots: a capacitance comes out from above and an
 inductance from below, opposite to the metal formulation (charges and
 currents on the metal). The two bracket the exact value.
 
+At low frequency the magnetic currents are loops, M = z x grad(phi),
+with phi the potential in the apertures, linear on each face and
+constant on each conductor. Every cavity carries the exact field of
+that potential on its boundary, so the Galerkin solution minimizes the
+electrostatic energy over these potentials. The metal solver minimizes
+the dual energy over the charges.
+
+**Cutoff (T4).** Two planes with pads and non-matching grids in a box
+of 60 x 50 um, seen from their apertures (cells of about 10 um, 6 GHz,
+`tests/aperture_cases.py`). With the images the port admittance changes by
+less than 5e-9 between the cutoffs 15 and 60, at gaps of 10, 2 and
+0.5 um. With the half-space completion on each plane the change is
+2e-8, 3e-5 and 5e-4: the remainder of the gap side, coth(kappa d) - 1,
+still decays as exp(-2 kappa d). The apertures need the images less
+than the metal does, and need them once the gap is far below the cell.
+
+**Overlap capacitor (T5).** Error of the three entries of the Maxwell
+matrix against the finite elements, cells of 5 and 2.5 um on both
+solvers:
+
+| gap [um] | cells [um] | metal | apertures | middle |
+|---|---|---|---|---|
+| 10 | 5 | -3.8, -4.0, -4.1 % | +6.7, +8.1, +6.5 % | +1.5, +2.1, +1.2 % |
+| 10 | 2.5 | -1.9, -2.2, -2.1 % | +3.1, +3.7, +3.3 % | +0.6, +0.8, +0.6 % |
+| 2 | 5 | -3.7, -4.1, -3.9 % | +7.3, +9.2, +7.1 % | +1.8, +2.6, +1.6 % |
+| 2 | 2.5 | -2.0, -2.3, -2.1 % | +3.3, +4.1, +3.5 % | +0.7, +0.9, +0.7 % |
+
+(lower plate to ground, between the plates, upper plate to ground.) The
+bracket holds entry by entry, and the differences of the matrices are
+positive definite. Both errors are of first order in the cell. That of
+the apertures is about 1.7 times that of the metal on the same cells:
+the slots between the pads are meshed with the cells of the pads, and
+the potential varies faster across a slot than the charge across a
+pad. Over the six entries at 2.5 um: MAE 0.24 fF and RMSE 0.27 fF
+(metal), 0.40 and 0.45 fF (apertures), 0.08 and 0.09 fF (middle of the
+bracket), on capacitances of 1.0 to 18.7 fF.
+
+**Covered line (T6).** Coplanar line on the silicon chip (strip of
+12 um, slots of 6 um) under the solid upper plane, 10 um above. The
+upper plane has no unknowns and enters as the lid of the gap. Error against the
+cross-section by finite elements (C = 181.2 pF/m, L = 331.7 nH/m,
+Z0 = 42.79 ohm):
+
+| cells at the edges | solver | C | L | Z0 | eps_eff |
+|---|---|---|---|---|---|
+| 3 um (uniform) | metal | -4.0 % | +4.8 % | +4.5 % | +0.6 % |
+| 3 um (uniform) | apertures | +4.8 % | -3.8 % | -4.2 % | +0.8 % |
+| 0.75 um | metal | -1.1 % | +1.7 % | +1.4 % | +0.5 % |
+| 0.75 um | apertures | +1.1 % | -1.0 % | -1.0 % | +0.1 % |
+
+C from above and L from below, as expected, and first order in the
+cell at the edges of the slots (+2.2 % and +0.6 % in C with 1.5 and
+0.375 um). The geometric mean of the two solvers is within 0.4 % of
+the reference for C and L on both meshes. With the conformal mapping
+of the symmetric line: C +4.5 %, L -3.8 % on the uniform cells.
+
+**Open planes (T7).** A plane that is open over the whole cross-section
+is not there. The matrix is singular at the modes of the layers that
+the apertures join, which are analytic (transverse resonance): the
+three layers with both planes open, two layers under a lid with one
+plane solid. Box of 600 x 500 um, layers of 120, d and 80 um with
+eps_r = 5, 1, 2, modes between 156 and 406 GHz:
+
+| planes open | d [um] | cells | modes | lowest | largest | MAE [GHz] | RMSE [GHz] |
+|---|---|---|---|---|---|---|---|
+| both | 10 | 8 x 7 | 5 | -4.3e-4 | -1.9e-3 | 0.45 | 0.49 |
+| both | 10 | 16 x 14 | 5 | -5.4e-5 | -2.2e-4 | 0.055 | 0.059 |
+| both | 1 | 8 x 7 | 6 | -3.3e-4 | -3.4e-3 | 0.55 | 0.68 |
+| both | 1 | 16 x 14 | 6 | -4.1e-5 | -3.8e-4 | 0.063 | 0.077 |
+| lower | 10 | 8 x 7 | 5 | -1.4e-4 | -1.7e-3 | 0.33 | 0.41 |
+| lower | 10 | 16 x 14 | 5 | -1.6e-5 | -1.7e-4 | 0.034 | 0.041 |
+| lower | 1 | 8 x 7 | 5 | -7.4e-6 | -1.3e-4 | 0.022 | 0.029 |
+| lower | 1 | 16 x 14 | 5 | -5.6e-7 | -8.8e-6 | 0.0015 | 0.0019 |
+| upper | 10 | 8 x 7 | 1 | -2.2e-5 | | 0.006 | 0.006 |
+
+All from below, third order in the cell. The poles of the matrix are
+the modes of the cavities closed by the planes, to 3e-9. These modes
+test the admittances of the cavities and the block structure. They do
+not test the images: the field of a mode in a full aperture is one
+cavity mode, and the static completion acts on the others.
+
+**Low frequency.** The charge term of K is larger than the term of the
+loops by 1/(k h)^2, h the cell. The capacitances above are taken at
+100 MHz with cells of 2.5 to 12 um, where they are stable to 2e-7
+between 50 and 100 MHz. At 20 MHz the roundoff shows at 1e-6. This is
+the single-plane formulation, unchanged.
+
 ## 11. Bumps
 
 A bump joins the two planes through the gap. Two models: a lumped
@@ -692,6 +779,10 @@ the reference.
   dielectric chips its inductive response is wrong, and its admittance
   shows the modes of the chips. Bumps are posts (11.2).
 * Posts: see 11.6. Posts need two metallized planes across one layer.
+* The aperture solver on several planes has no bump, and its image
+  series covers two planes across one layer (other stacks: half-space
+  model per plane). Its low-frequency limit is that of the single-plane
+  formulation (section 10).
 * At the exact cutoff of a mode in a layer between two planes (kz = 0,
   f = c kt/(2 pi sqrt(eps_r))) the admittances of that layer diverge and
   the nodal solution loses its digits. The loss is about eps/delta at
@@ -711,6 +802,9 @@ the reference.
 | Kummer decomposition (section 8) | `tests/test_metal_planes_static.py`: cutoff independence and agreement with the uncompleted series at large cutoff (T4) |
 | thin-gap limit (section 9) | `tests/test_metal_planes_cavity.py`: the gap modes against the mixed elements of the plate cavity on the same mesh (T7) |
 | two planes, capacitance and line (sections 3 to 9) | `tests/test_metal_planes_capacitor.py`: overlap capacitor against 3D finite elements (T5); `tests/test_metal_planes_cpw.py`: covered CPW against a 2D cross-section (T6) |
+| magnetic parity of the gap kernels (section 10) | `tests/test_offset_kernels.py`: lattice block with the NN parity against the direct sum; `tests/test_static_gap_magnetic.py`: kernels of the apertures of two planes against modal sums |
+| aperture solver on two planes (section 10) | `tests/test_aperture_planes.py`: one plane against the single-plane solver, a solid plane as a lid, three planes, cross block against the uncompleted modal sum, cutoff independence (T4) |
+| bounds of the two formulations (section 10) | `tests/test_aperture_planes_capacitor.py` (T5), `tests/test_aperture_planes_cpw.py` (T6): the references between the metal and the aperture solver; `tests/test_aperture_planes_cavity.py` (T7): modes of the layered box |
 | branch between the planes (11.1) | `tests/test_metal_planes_bump.py`: columns against the modal series, thin-gap limit against mixed elements with a terminal, equivalent radius against the eigenproblem with a post |
 | logarithmic capacity, partial inductances of the strips (11.2, 11.4) | `tests/test_metal_planes_post.py`: Dirichlet polygon against the circle (P2 elements); closed form against direct integration; images against a longer sum; closed form, images and modal remainder against the triple series of the vertical vector potential |
 | vertical current on the TM line, G (11.3) | `tests/test_bump_derivation.py`: solution of the equation for a(z) in the three layers, mode by mode; G = 0 in a homogeneous box |
