@@ -424,9 +424,9 @@ the dual energy over the charges.
 **Cutoff (T4).** Two planes with pads and non-matching grids in a box
 of 60 x 50 um, seen from their apertures (cells of about 10 um, 6 GHz,
 `tests/aperture_cases.py`). With the images the port admittance changes by
-less than 5e-9 between the cutoffs 15 and 60, at gaps of 10, 2 and
+less than 3e-9 between the cutoffs 15 and 60, at gaps of 10, 2 and
 0.5 um. With the half-space completion on each plane the change is
-2e-8, 3e-5 and 5e-4: the remainder of the gap side, coth(kappa d) - 1,
+1e-9, 1.3e-5 and 3.3e-4: the remainder of the gap side, coth(kappa d) - 1,
 still decays as exp(-2 kappa d). The apertures need the images less
 than the metal does, and need them once the gap is far below the cell.
 
@@ -490,15 +490,19 @@ eps_r = 5, 1, 2, modes between 156 and 406 GHz:
 All from below. Halving the cells lowers the error of the lowest mode
 by 8 to 13. The poles of the matrix are
 the modes of the cavities closed by the planes, to 3e-9. These modes
-test the admittances of the cavities and the block structure. They do
-not test the images: the field of a mode in a full aperture is one
-cavity mode, and the static completion acts on the others.
+test the admittances of the cavities, the block structure, and that
+the image terms and the asymptote taken out of the modal sum are the
+same thing (a wrong sign or weight in either moves the modes). They do
+not show that the images are needed: with the half-space completion on
+each plane the lid at 1 um gives the same error (-7.4e-6).
 
 **Low frequency.** The charge term of K is larger than the term of the
 loops by 1/(k h)^2, h the cell. The capacitances above are taken at
-100 MHz. With cells of 5 um they change by 2e-7 between 50 and
-100 MHz (the term in f^2 of the box), and at 20 MHz the roundoff shows
-at 1e-6. This is the single-plane formulation, unchanged.
+100 MHz. With cells of 5 um they change by 1.6e-7 between 50 and
+100 MHz and by 5.1e-7 between 100 and 200 MHz (a term in f^2, 1.6e-7
+with the metal solver), and at 20 MHz the roundoff shows at 1.2e-6
+(metal: none at 5e-8). This is the single-plane formulation,
+unchanged.
 
 ## 11. Bumps
 
