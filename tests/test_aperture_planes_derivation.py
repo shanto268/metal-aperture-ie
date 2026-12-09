@@ -169,7 +169,6 @@ def slow_aperture_admittance(z_planes, kt2, frequency, polarization):
 def test_aperture_admittance_matches_the_slow_cascade(z_planes):
     """Propagating and evanescent modes, lossy layer, one to three
     planes, gaps of one and of several layers."""
-    mp.mp.dps = 40
     modal = modal_of(stack_of(z_planes))
     frequency = 400e9
     Y_TE, Y_TM = planes.aperture_admittance(modal, frequency)
@@ -179,8 +178,9 @@ def test_aperture_admittance_matches_the_slow_cascade(z_planes):
         for name, value in (('TE', Y_TE), ('TM', Y_TM)):
             if name == 'TM' and not modal.modes.is_tm[mode]:
                 continue
-            slow = slow_aperture_admittance(z_planes, modal.kt2[mode],
-                                            frequency, name)
+            with mp.workdps(40):
+                slow = slow_aperture_admittance(z_planes, modal.kt2[mode],
+                                                frequency, name)
             for p in range(size):
                 for q in range(size):
                     reference = complex(slow[p, q])
