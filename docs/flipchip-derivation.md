@@ -444,10 +444,8 @@ solvers:
 (lower plate to ground, between the plates, upper plate to ground.) The
 bracket holds entry by entry, and the differences of the matrices are
 positive definite. Both errors are of first order in the cell. That of
-the apertures is about 1.7 times that of the metal on the same cells:
-the slots between the pads are meshed with the cells of the pads, and
-the potential varies faster across a slot than the charge across a
-pad. Over the six entries at 2.5 um: MAE 0.24 fF and RMSE 0.27 fF
+the apertures is 1.6 to 2.2 times that of the metal on the same cells
+(why has not been looked into). Over the six entries at 2.5 um: MAE 0.24 fF and RMSE 0.27 fF
 (metal), 0.40 and 0.45 fF (apertures), 0.08 and 0.09 fF (middle of the
 bracket), on capacitances of 1.0 to 18.7 fF.
 
@@ -466,7 +464,7 @@ Z0 = 42.79 ohm):
 
 C from above and L from below, as expected, and first order in the
 cell at the edges of the slots (+2.2 % and +0.6 % in C with 1.5 and
-0.375 um). The geometric mean of the two solvers is within 0.4 % of
+0.375 um). The geometric mean of the two solvers is within 0.5 % of
 the reference for C and L on both meshes. With the conformal mapping
 of the symmetric line: C +4.5 %, L -3.8 % on the uniform cells.
 
@@ -489,7 +487,8 @@ eps_r = 5, 1, 2, modes between 156 and 406 GHz:
 | lower | 1 | 16 x 14 | 5 | -5.6e-7 | -8.8e-6 | 0.0015 | 0.0019 |
 | upper | 10 | 8 x 7 | 1 | -2.2e-5 | | 0.006 | 0.006 |
 
-All from below, third order in the cell. The poles of the matrix are
+All from below. Halving the cells lowers the error of the lowest mode
+by 8 to 13. The poles of the matrix are
 the modes of the cavities closed by the planes, to 3e-9. These modes
 test the admittances of the cavities and the block structure. They do
 not test the images: the field of a mode in a full aperture is one
@@ -497,9 +496,9 @@ cavity mode, and the static completion acts on the others.
 
 **Low frequency.** The charge term of K is larger than the term of the
 loops by 1/(k h)^2, h the cell. The capacitances above are taken at
-100 MHz with cells of 2.5 to 12 um, where they are stable to 2e-7
-between 50 and 100 MHz. At 20 MHz the roundoff shows at 1e-6. This is
-the single-plane formulation, unchanged.
+100 MHz. With cells of 5 um they change by 2e-7 between 50 and
+100 MHz (the term in f^2 of the box), and at 20 MHz the roundoff shows
+at 1e-6. This is the single-plane formulation, unchanged.
 
 ## 11. Bumps
 
