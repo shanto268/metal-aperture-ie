@@ -39,8 +39,10 @@ the 7-point outer rule is not accurate enough for them.
 
 The branches couple to the field through the charges of their terminal
 faces, as in metal.py; the charge kernel between planes p and q has the
-modal weights alpha (W_TM[p, q] - W_TE[p, q])/kt^2. Both terminals of a
-branch lie on the same plane.
+modal weights alpha (W_TM[p, q] - W_TE[p, q])/kt^2. A branch has its
+terminals on one plane, or one on each of two planes (a bump: the
+current leaves the terminal faces of the first plane and enters those of
+the second, with no field of its own beyond its series impedance).
 
 With one metal plane the system is that of metal.py.
 """
@@ -57,7 +59,8 @@ from .assembly import (ASSEMBLY_TIMINGS, SOLVE_TIMINGS, Stopwatch,
                        symmetrize_in_place)
 from .cavity import enumerate_cavity_modes
 from .constants import DEFAULT_MODE_CUTOFF, EPS0, MU0
-from .excitation import (LumpedBranch, branch_incidence, check_branch_names,
+from .excitation import (BranchTerminals, LumpedBranch, _nearest_face,
+                         _segment_faces, branch_incidence, check_branch_names,
                          select_terminal_faces, series_impedance)
 from .fields import reconstruct_face_density
 from .gap_static import gap_image_series, layered_asymptote
@@ -118,7 +121,8 @@ class MetalPlanesPrepared:
     modal: object               # PlaneModal
     planes: tuple               # PlaneData of the metallized planes
     terminals: list
-    branch_planes: np.ndarray   # stack index of the plane of every branch
+    branch_planes: np.ndarray   # stack index of the plane of every start
+    branch_end_planes: np.ndarray           # and of every end terminal
     num_threads: int
     timings: dict = field(default_factory=dict)
     static_model: str = 'half_space'
@@ -202,8 +206,9 @@ def prepare_metal_planes(meshes, stack, branches, m_max=DEFAULT_MODE_CUTOFF,
 
     meshes: one TriMesh per plane of the stack, at stack.z_planes (None
     for a plane without metal; wall_box for the contact with the side
-    walls); branches: LumpedBranch list, each with both terminals on one
-    plane, given as (x, y, z) when several planes carry metal.
+    walls); branches: LumpedBranch list, terminals given as (x, y, z)
+    when several planes carry metal (start and end on different planes:
+    a branch without a field of its own, which may be vertical).
     static_model, near_field: see STATIC_MODELS and NEAR_FIELDS. The other
     options are those of prepare_metal; image_tolerance also truncates
     the z-image series of the layered model.
@@ -252,17 +257,19 @@ def prepare_metal_planes(meshes, stack, branches, m_max=DEFAULT_MODE_CUTOFF,
     direct_kernels = (prepare_static_direct_adaptive
                       if near_field == 'adaptive' else prepare_static_direct)
 
-    # Plane of every branch (both terminals on the same plane).
+    # Planes of the terminals of every branch. A branch from one plane
+    # to another (a bump) has one terminal on each.
     branch_planes = np.empty(len(branches), dtype=np.int64)
+    branch_end_planes = np.empty(len(branches), dtype=np.int64)
     for k, branch in enumerate(branches):
-        start = _terminal_plane(branch.start, stack, metallized, branch.name)
-        end = _terminal_plane(branch.end, stack, metallized, branch.name)
-        if start != end:
-            raise ValueError(f'CrossPlaneBranch: branch {branch.name} joins '
-                             'two planes.')
-        branch_planes[k] = start
+        branch_planes[k] = _terminal_plane(branch.start, stack, metallized,
+                                           branch.name)
+        branch_end_planes[k] = _terminal_plane(branch.end, stack, metallized,
+                                               branch.name)
+    between = branch_planes != branch_end_planes
 
     planes, terminals, first = [], [None]*len(branches), 0
+    bump_ends = {}
     for p in metallized:
         mesh = meshes[p]
         z = stack.z_planes[p]
@@ -271,14 +278,29 @@ def prepare_metal_planes(meshes, stack, branches, m_max=DEFAULT_MODE_CUTOFF,
             mesh, modes, num_threads, integration_method, integration_order,
             phase_threshold)
         watch.lap('projection_seconds')
-        own = np.flatnonzero(branch_planes == p)
+        own = np.flatnonzero((branch_planes == p) | (branch_end_planes == p))
+        inside = own[~between[own]]
         own_terminals = select_terminal_faces(
-            mesh, [_on_plane(branches[k], z) for k in own],
+            mesh, [_on_plane(branches[k], z) for k in inside],
             maximum_terminal_distance)
-        for k, terminal in zip(own, own_terminals):
+        for k, terminal in zip(inside, own_terminals):
             terminals[k] = terminal
-        A_own = (branch_incidence(mesh.num_faces, own_terminals)
-                 if own.size else None)
+        A_own = None
+        if own.size and not np.any(between[own]):
+            A_own = branch_incidence(mesh.num_faces, own_terminals)
+        elif own.size:
+            columns = {k: branch_incidence(mesh.num_faces, [terminal])
+                       for k, terminal in zip(inside, own_terminals)}
+            for k in own[between[own]]:
+                at_start = branch_planes[k] == p
+                faces, weights, distance = _bump_terminal(
+                    mesh, branches[k], z, at_start, maximum_terminal_distance)
+                bump_ends[(k, at_start)] = (faces, weights, distance)
+                columns[k] = sp.csc_matrix(
+                    ((-1.0 if at_start else 1.0)*weights,
+                     (faces-1, np.zeros(faces.size, dtype=np.int64))),
+                    shape=(mesh.num_faces, 1))
+            A_own = sp.hstack([columns[k] for k in own], format='csc')
         charge = _charge_projection(mesh, modes, A_own, own, len(branches),
                                     num_threads)
         watch.lap('charge_seconds')
@@ -319,12 +341,39 @@ def prepare_metal_planes(meshes, stack, branches, m_max=DEFAULT_MODE_CUTOFF,
             [plane.incidence for plane in planes], stack.dim_x, stack.dim_y,
             images, num_threads, image_tolerance)
         watch.lap('static_gap_seconds')
+    for k in np.flatnonzero(between):
+        start_faces, start_weights, start_distance = bump_ends[(k, True)]
+        end_faces, end_weights, end_distance = bump_ends[(k, False)]
+        terminals[k] = BranchTerminals(
+            name=branches[k].name,
+            start_face=int(start_faces[np.argmax(start_weights)]),
+            end_face=int(end_faces[np.argmax(end_weights)]),
+            start_distance=start_distance, end_distance=end_distance,
+            start_faces=start_faces, start_weights=start_weights,
+            end_faces=end_faces, end_weights=end_weights)
     return MetalPlanesPrepared(
         meshes=meshes, stack=stack, branches=branches, modal=modal,
         planes=tuple(planes), terminals=terminals,
-        branch_planes=branch_planes, num_threads=num_threads,
+        branch_planes=branch_planes, branch_end_planes=branch_end_planes,
+        num_threads=num_threads,
         timings=timings, static_model=static_model, near_field=near_field,
         gap_static=gap_static)
+
+
+def _bump_terminal(mesh, branch, z, at_start, maximum_distance):
+    """One-based faces, weights and distance from the metal of the
+    terminal of a branch between two planes that lies on this mesh."""
+    point, segment = ((branch.start, branch.start_segment) if at_start
+                      else (branch.end, branch.end_segment))
+    if segment is not None:
+        faces, weights = _segment_faces(mesh, segment, branch.name)
+        return faces, weights, 0.0
+    face, distance = _nearest_face(mesh, np.array([point[0], point[1], z]))
+    if distance > maximum_distance:
+        raise ValueError(f'TerminalTooFar: branch {branch.name} has a '
+                         'terminal farther than maximum_distance from the '
+                         'metal.')
+    return np.array([face]), np.array([1.0]), distance
 
 
 def _adjacent_eps_r(background):

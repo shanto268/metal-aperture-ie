@@ -90,7 +90,9 @@ class LumpedBranch:
         set_field(self, 'role', str(self.role))
         set_field(self, 'start', _point(self.start, f'{self.name}.start'))
         set_field(self, 'end', _point(self.end, f'{self.name}.end'))
-        if not np.linalg.norm(self.end[:2]-self.start[:2]) > 0:
+        vertical = (self.start.size == 3 and self.end.size == 3
+                    and self.start[2] != self.end[2])
+        if not (np.linalg.norm(self.end[:2]-self.start[:2]) > 0 or vertical):
             raise ValueError(f'InvalidBranch: {self.name} needs distinct '
                              'start and end points.')
         for field_name in ('R', 'L', 'invC'):
@@ -366,6 +368,9 @@ def branch_voltage_functionals(mesh, branches, require_support=True):
         end_xy = np.asarray(branch.end[:2], dtype=np.float64)
         direction = end_xy-start_xy
         segment_length = np.linalg.norm(direction)
+        if not segment_length > 0:
+            raise ValueError(f'InvalidBranch: {branch.name} does not cross '
+                             'the aperture plane.')
         parameter_tolerance = geometry_tolerance/segment_length
         face_intervals = np.full((mesh.num_faces, 2), np.nan)
         intersects = np.zeros(mesh.num_faces, dtype=bool)
