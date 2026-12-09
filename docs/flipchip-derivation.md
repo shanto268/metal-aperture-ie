@@ -3,7 +3,7 @@
 Working notes for the `flipchip` branch. They extend the single-plane
 formulation of the package (the Metal IE of the reference paper,
 arXiv:2612.07521, sections II to IV) to metal planes at several layer
-interfaces. Every formula used by the code is listed in section 10 with the
+interfaces. Every formula used by the code is listed in section 13 with the
 test that checks it.
 
 Conventions are those of the package: time dependence exp(j omega t),
@@ -414,7 +414,269 @@ electric field of the slots: a capacitance comes out from above and an
 inductance from below, opposite to the metal formulation (charges and
 currents on the metal). The two bracket the exact value.
 
-## 11. Limitations (current)
+## 11. Bumps
+
+A bump joins the two planes through the gap. Two models: a lumped
+branch between the planes (11.1), which has no field of its own, and a
+post with its vertical current (11.2 to 11.6), which has no free
+number.
+
+### 11.1 A branch between the planes
+
+The current I_k of the branch leaves terminal faces T_0 of the lower
+plane and enters terminal faces T_1 of the upper one.
+
+**Charges.** The column of the branch in the charge incidence is -w on
+the faces of T_0 and +w on those of T_1, the weights adding to one on
+each plane. The column of one plane alone is not neutral. The pair is.
+With q_i the charge column of an RWG or of a branch,
+
+    Z_ik = (1/(j omega)) <q_i, G_phi q_k>,
+
+with the scalar kernel on and between the planes, so the two halves of
+the column go through the blocks of sections 3 to 8 unchanged (modal
+remainder, static completion of each plane, images of the gap and
+cross-plane terms). The branch equation is that of a branch inside a
+plane: sum_j Z_kj I_j + (Z_kk + Z_s) I_k = V_s, with Z_s the series
+impedance.
+
+**What is left out.** The vertical current of the branch: its vector
+potential, the line integral of E_z along it and, in a layered stack,
+its coupling G to the charges (11.3). In a homogeneous box the first
+two are the inductance of the path, which belongs to Z_s, and G
+vanishes. With dielectric chips the terminal charges alone are not the
+field of a current that is closed: between two full planes they drive
+the modes of the chips, which a vertical current in the gap cannot do.
+A branch between the planes is then good for the static capacitance
+(G is of the order of an inductance) and not for the inductive part of
+the response.
+
+**Thin-gap limit.** By section 9 the opposite currents of two planes
+obey the mixed elements of the plate cavity. One bump adds one column e
+(the terminal weights) to the incidence:
+
+    K = E^T A^-1 E,   E = [C, e],   mass of the new unknown L_s/(mu0 d).
+
+With L_s = 0 its equation says that the voltage between the planes,
+averaged over the terminal faces, vanishes. In the continuum a post of
+radius r between two full planes imposes E_z = 0 on its surface. The
+gap modes TM_mn0 do not depend on z, so this is a Dirichlet condition
+on a circle for the two-dimensional Helmholtz equation, at any gap.
+Solving both for the same mode gives the radius of the post that a
+terminal stands for. One face of area A of the right-triangle meshes
+used here: r_0 = 0.314 sqrt(A) (0.3122, 0.3140, 0.3141 for cells of 75,
+37.5 and 18.8 um in a box of 600 x 500 um). The geometric mean distance
+of such a triangle from itself is 0.487 sqrt(A). The lowest-order
+elements cannot follow the 1/rho current around the terminal and
+account for the rest.
+
+**Finite gap.** The charge of a terminal face fringes, its potential
+coefficient falls below d/(eps A), and the terminal acts as a wider
+post. With L_s = 0, in vacuum, one face at the centre of a box of 600 x
+500 um, r_eq/sqrt(A) at gaps of 1, 10 and 37.5 um: 0.354, 0.570 and
+1.023 on cells of 37.5 um, 0.333, 0.436 and 0.637 on cells of 75 um.
+The radius that a terminal stands for depends on the mesh and on the
+gap. It is a calibration, not a model, and the reason for the post of
+11.2.
+
+### 11.2 A post: geometry and unknowns
+
+**Footprint.** Each plane is cut along a regular polygon of n sides
+around the axis of the post. Its circumradius is r/c_n, with c_n the
+logarithmic capacity of the polygon of unit circumradius
+(Polya and Szego),
+
+    c_n = 2 sin(pi/n) Gamma(1/n) / (2^(1 + 2/n) sqrt(pi) Gamma(1/2 + 1/n)),
+
+so that the polygon and the circle of radius r have the same
+two-dimensional potential far from them (c_8 = 0.9535, c_16 = 0.9878).
+The lowest mode of the box with a Dirichlet polygon differs from that
+with the circle by 6e-5 (n = 8) and 5e-5 (n = 16) in the test geometry.
+The inside of the polygon stays metal: the cap, a patch of faces with
+its own nodes on the polygon. Without it the chips would see each
+other through the post.
+
+**Strips.** The post is n vertical strips, one on every edge of the
+polygon, from one plane to the other. A strip carries a current that is
+uniform over its width and its height, and no charge. This is the
+current of a post between full planes, whose field does not depend on
+z. The charge that the surface of a post carries next to the edge of a
+pad is left out.
+
+**Unknowns.** On every edge of the polygon and on each plane p there
+are two half-RWGs, as on an edge in contact with a side wall: a_p on
+the face outside and b_p on the face of the cap. With s the sign of a
+half-RWG on its face (the current that leaves the face through the
+edge, per unit coefficient), Kirchhoff on the edge reads
+
+    s_a0 x_a0 + s_b0 x_b0 = I,     s_a1 x_a1 + s_b1 x_b1 = -I,
+
+with I the current up the strip. Three unknowns per edge are left:
+
+    c_p:  x_bp = 1,  x_ap = -s_ap s_bp       (across the edge, within plane p)
+    j:    x_a0 = 1,  x_a1 = -s_a0 s_a1,  I = s_a0   (the tie: up the strip).
+
+None of them ends on the edge, so none has a line charge there. With T
+the map from (j, c_0, c_1) to the half-RWGs the system is T^T Z T plus
+the terms of the strips on the unknowns j.
+
+### 11.3 The field of a vertical current
+
+Take one mode psi of the box, of transverse wavenumber kt, and a
+current density K psi z, uniform in z across the gap layer (permittivity
+eps_g, gamma^2 = kt^2 - k_g^2). Its field is TM with a vertical vector
+potential a(z) psi,
+
+    a'' - gamma_l^2 a = -mu0 K  in the gap (0 in the other layers),
+    a and a'/eps continuous, a' = 0 on the covers,
+    E_t = grad_t(a')/(j omega mu0 eps),   E_z = (kt^2 a - mu0 K) psi/(j omega mu0 eps).
+
+On the TM line of the mode the vertical current is a uniform series
+source in the gap section. The change of variable I -> I + (j omega
+eps_g/gamma^2) v moves a uniform series source v to the two ends of the
+section as shunt sources of opposite signs, and leaves a local term.
+In the units of section 2, with u the TM projection of an in-plane
+current and lambda = -/+ K/kt at the lower and upper plane (the charge
+that the end of the vertical current would leave there, over kt):
+
+    E_t on plane p:  that of the in-plane TM sources eta lambda_r,
+                     eta = kt^2/gamma^2,
+    reaction of the vertical current on itself:
+                     sum_pr Z_TM,pr eta^2 lambda_p lambda_r
+                     + j omega mu0 (d/gamma^2) K K.
+
+`tests/test_bump_derivation.py` solves the equation for a(z) in the
+three layers and compares both statements with Z_TM of section 2, mode
+by mode, to 1e-9.
+
+**Entry between two bases.** A basis has an in-plane part (projections
+te and u) and may have a vertical part (lambda at its two ends). For
+one mode, summed over the planes,
+
+    X = Z_TE te te' + Z_TM (u + eta lambda)(u' + eta lambda')
+        + j omega mu0 (d kt^2/gamma^2) lambda_0 lambda_0'.
+
+Let q = u + lambda. For the tie, kt u is the charge of the faces plus
+the line charge on the edge, and kt lambda takes the line charge away:
+kt q is the charge of the faces alone. With E = eta - 1 = k_g^2/gamma^2,
+u + eta lambda = q + E lambda, and
+
+    X = Z_TE (te te' + u u')                      vector part, in plane
+        + (Z_TM - Z_TE) q q'                      scalar part, faces only
+        + G (q lambda' + lambda q')               charges and vertical current
+        + (G E - eta Z_TE) lambda lambda'
+        + j omega mu0 (d kt^2/gamma^2) lambda_0 lambda_0',
+    G = Z_TM E + Z_TE.
+
+**G.** In a homogeneous box Z_TE = j omega mu0 g and Z_TM = gamma^2
+g/(j omega eps) with the same g(z, z'), so G = (k^2/(j omega eps) + j
+omega mu0) g = 0: the vertical vector potential does not act on the
+planes and the charges do not act on the vertical current beyond their
+scalar potential. With chips of permittivity eps_c the same-plane term
+tends to
+
+    G_pp -> j omega mu0 Gamma_p/(2 kt),   Gamma_p = (eps_c,p - eps_g)/(eps_c,p + eps_g),
+
+at large kt d (0.8425 for silicon on vacuum, checked numerically), and
+the cross term vanishes. G is of the order of the vector part. Without
+it the post drives the modes of the chips (T8 with silicon chips).
+
+**The vertical current on itself.** In a homogeneous box the last two
+lines are j omega mu0 N, with N the double integral over the gap of
+the Green's function of the box with Neumann conditions on the covers,
+
+    N = (d - D)/gamma^2,   D = g(z1, z1) - 2 g(z1, z2) + g(z2, z2),
+
+g the Dirichlet one of section 2 (Z_TE = j omega mu0 g). In a series
+in z,
+
+    N = sum_p e_p c_p^2/(H (kt^2 + (p pi/H)^2 - k^2)),
+
+c_p the integral of cos(p pi z/H) over the gap, e_0 = 1, e_p = 2. The
+term p = 0, d^2/(H (kt^2 - k^2)), is the coupling of the post to the
+modes of the box that do not depend on z. It is not small next to a
+mode and no static formula holds it.
+
+### 11.4 Kummer decomposition for the post
+
+* Vector part and scalar part of the half-RWGs: sections 3 to 8, with
+  the charge of the faces. The static completion already takes the
+  faces. The modal remainder is built by the congruence of the
+  projections, which holds (W_TM - W_TE) u u. The difference,
+  (W_TM - W_TE)(q lambda' + lambda q' - lambda lambda') with kt lambda
+  the projection of the open edge, is added for the half-RWGs of the
+  footprints (`rim_face_charges`). Left as it was, the line charge
+  would sit in the remainder only: an error that does not fall with the
+  cutoff and grows with the gap (2 to 13 % of the entries between two
+  rims at 10 um).
+* G: summed over the modes up to the cutoff (`strip_charge_coupling`).
+  Its weight falls as 1/kt^3 and the low modes carry it.
+* Vertical current on itself: at large kt it tends to j omega mu0 F,
+  F = (kt d - 1 + exp(-kt d))/kt^3, the transform of the mutual partial
+  inductance of two parallel filaments of length d at distance s,
+
+      M(s) = (mu0/(2 pi)) [d asinh(d/s) - sqrt(d^2 + s^2) + s].
+
+  The sum of F over the modes of the box is M between the strips plus M
+  to their images in the side walls (opposite currents, signs sx sy).
+  So: M averaged over the widths of two strips in closed form
+  (`strip_inductance`, the logarithm of the self term integrated
+  analytically), the images as filaments (`strip_wall_images`), and the
+  modal sum of the kernel minus F up to the cutoff
+  (`strip_modal_inductance`).
+
+Beyond the cutoff the terms dropped are of relative order (k/kt)^2, as
+for the planes.
+
+### 11.5 T8: the mode of a gap with a post
+
+Two full planes in a box of 600 x 500 um, a post of radius r at the
+centre. The gap modes do not depend on z and the post is a Dirichlet
+circle of the two-dimensional Helmholtz problem at any gap (P2
+elements, `tests/reference_post.py`). The lowest mode moves from
+390.24 GHz (TM_110) to 461.85, 479.28 and 506.99 GHz with r = 5, 10 and
+20 um. Relative error of the mode of the model, read from a voltage in
+series with the post (cutoff 24; the planes have 8 x 7, 12 x 10,
+16 x 14 and 24 x 21 cells with 8, 12, 16 and 24 sides):
+
+| r [um] | gap [um] | chips | 8 sides | 12 | 16 | 24 |
+|---|---|---|---|---|---|---|
+| 10 | 1 | vacuum | -8.50e-3 | -5.70e-3 | -2.92e-3 | -1.29e-3 |
+| 10 | 10 | vacuum | -2.95e-3 | -2.18e-3 | -8.83e-4 | -2.86e-4 |
+| 10 | 20 | vacuum | -1.65e-3 | -1.32e-3 | -4.81e-4 | -1.27e-4 |
+| 10 | 40 | vacuum | -8.66e-4 | -7.16e-4 | -2.31e-4 | -3.79e-5 |
+| 10 | 10 | silicon, silicon | -8.08e-3 | -4.22e-3 | -1.81e-3 | -6.24e-4 |
+| 10 | 10 | silicon, vacuum | -4.68e-3 | -2.99e-3 | -1.28e-3 | -4.45e-4 |
+| 5 | 10 | vacuum | -1.31e-3 | | -5.22e-4 | |
+| 20 | 10 | vacuum | -8.99e-3 | | -1.47e-3 | |
+
+Over these cases the error is at most 0.90 % with 8 sides (MAE 2.25
+GHz, RMSE 2.75 GHz), 0.29 % with 16 (MAE 0.58 GHz, RMSE 0.70 GHz) and
+0.13 % with 24 (MAE 0.22 GHz, RMSE 0.30 GHz, six cases). It falls with
+the mesh, towards zero, and it is largest where the gap is thin. There
+the strips drop out and the model is the mixed elements of section 9
+with E_z = 0 on the polygon: at a gap of 0.0625 um the two agree to
+3.8e-4 (8 sides) and 2.3e-4 (16), and the lowest-order elements
+themselves are 1.11e-2 and 4.2e-3 from the circle. The modal cutoff
+moves the mode by 1.3e-5 at most (24, 48, 96). With silicon chips the
+mode stays where it is: full planes shield the gap. That needs G:
+without it the reactance seen from the post has no zero within 3 % of
+the reference.
+
+### 11.6 Limits of the post
+
+* The current of a strip is uniform in z and the post has no charge:
+  exact between full planes, an approximation where the planes end
+  near the post.
+* The footprint is a polygon of the same logarithmic capacity as the
+  circle. A post is seen as a circle from a few radii away.
+* The mesh must be cut along the polygon on both planes, with the cap
+  as a patch of its own.
+* The aperture formulation has no post: a post is metal in the gap,
+  where that formulation has only the two-port of the gap layer.
+  Structures with bumps use the metal formulation.
+
+## 12. Limitations (current)
 
 * The layered model covers two metallized planes across one homogeneous
   gap layer. Other stacks keep the half-space model per plane and plain
@@ -426,15 +688,17 @@ currents on the metal). The two bracket the exact value.
   corrected.
 * Far pairs are evaluated image by image. A radial table of the summed
   images would remove the factor of the number of images. Not done.
-* Branches join points of one plane. A branch between the planes (a
-  bump) is not modelled yet.
+* A branch between the planes has no vertical current (11.1). With
+  dielectric chips its inductive response is wrong, and its admittance
+  shows the modes of the chips. Bumps are posts (11.2).
+* Posts: see 11.6. Posts need two metallized planes across one layer.
 * At the exact cutoff of a mode in a layer between two planes (kz = 0,
   f = c kt/(2 pi sqrt(eps_r))) the admittances of that layer diverge and
   the nodal solution loses its digits. The loss is about eps/delta at
   the relative distance delta from the cutoff. These are the
   resonances of the gap closed by two full planes.
 
-## 12. Checks
+## 13. Checks
 
 | formula | check |
 |---|---|
@@ -445,3 +709,10 @@ currents on the metal). The two bracket the exact value.
 | H (section 7) | `tests/test_offset_kernels.py`: sympy radial Laplacian; kernels vs the line-integral form |
 | moments and the static operators (sections 5 to 7) | `tests/test_offset_kernels.py`, `tests/test_static_gap.py`: subdivided quadrature and brute-force modal sums |
 | Kummer decomposition (section 8) | `tests/test_metal_planes_static.py`: cutoff independence and agreement with the uncompleted series at large cutoff (T4) |
+| thin-gap limit (section 9) | `tests/test_metal_planes_cavity.py`: the gap modes against the mixed elements of the plate cavity on the same mesh (T7) |
+| two planes, capacitance and line (sections 3 to 9) | `tests/test_metal_planes_capacitor.py`: overlap capacitor against 3D finite elements (T5); `tests/test_metal_planes_cpw.py`: covered CPW against a 2D cross-section (T6) |
+| branch between the planes (11.1) | `tests/test_metal_planes_bump.py`: columns against the modal series, thin-gap limit against mixed elements with a terminal, equivalent radius against the eigenproblem with a post |
+| logarithmic capacity, partial inductances of the strips (11.2, 11.4) | `tests/test_metal_planes_post.py`: Dirichlet polygon against the circle (P2 elements); closed form against direct integration; images against a longer sum; closed form, images and modal remainder against the triple series of the vertical vector potential |
+| vertical current on the TM line, G (11.3) | `tests/test_bump_derivation.py`: solution of the equation for a(z) in the three layers, mode by mode; G = 0 in a homogeneous box |
+| charge of the faces for half-RWGs (11.4) | `tests/test_metal_planes_post.py`: entries of rim, cap and wall half-RWGs against a slow modal sum with the charge of the faces |
+| post (11.2 to 11.5) | `tests/test_metal_planes_post.py`: Kirchhoff on the edges, mode against the eigenproblem with a Dirichlet circle (T8), thin-gap limit, silicon chips |
