@@ -167,9 +167,9 @@ def evaluate_offset_lattice_block(xy_t, xy_s, dim_x, dim_y, image_p, image_q,
                                   image_sx, image_sy, step, direct_table,
                                   image_table, num_threads):
     """Radial lattice kernels between two sets of points
-    (evaluate_offset_lattice_block): (Kdd, Knd, Kdn) of shape (n_t, n_s),
-    each D(rho) of the pair plus the images weighted by sx sy, sy, sx
-    times F(rho_image). D and F: tables (2, n) of value and slope on the
+    (evaluate_offset_lattice_block): (Kdd, Knd, Kdn, Knn) of shape
+    (n_t, n_s), each D(rho) of the pair plus the images weighted by
+    sx sy, sy, sx, 1 times F(rho_image). D and F: tables (2, n) of value and slope on the
     grid step*arange(n), cubic Hermite interpolation, zero beyond."""
     return _fortran.evaluate_offset_lattice_block(
         np.asfortranarray(np.asarray(xy_t, dtype=float).T),

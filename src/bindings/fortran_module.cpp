@@ -43,7 +43,8 @@ void ie_evaluate_offset_lattice_block(
     double dim_y, const double* image_p, const double* image_q,
     const double* image_sx, const double* image_sy, int n_images, double step,
     const double* direct_table, int n_direct, const double* image_table,
-    int n_image, int n_threads, double* kdd, double* knd, double* kdn);
+    int n_image, int n_threads, double* kdd, double* knd, double* kdn,
+    double* knn);
 }
 
 namespace py = pybind11;
@@ -274,6 +275,7 @@ py::tuple evaluate_offset_lattice_block(
     py::array_t<double> kdd = fortran_matrix(n_t, n_s);
     py::array_t<double> knd = fortran_matrix(n_t, n_s);
     py::array_t<double> kdn = fortran_matrix(n_t, n_s);
+    py::array_t<double> knn = fortran_matrix(n_t, n_s);
     {
         py::gil_scoped_release release;
         ie_evaluate_offset_lattice_block(
@@ -282,9 +284,9 @@ py::tuple evaluate_offset_lattice_block(
             direct_table.data(), static_cast<int>(direct_table.shape(1)),
             image_table.data(), static_cast<int>(image_table.shape(1)),
             n_threads, kdd.mutable_data(), knd.mutable_data(),
-            kdn.mutable_data());
+            kdn.mutable_data(), knn.mutable_data());
     }
-    return py::make_tuple(kdd, knd, kdn);
+    return py::make_tuple(kdd, knd, kdn, knn);
 }
 
 }  // namespace

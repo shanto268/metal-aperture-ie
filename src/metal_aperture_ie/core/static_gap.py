@@ -50,7 +50,13 @@ from .static_images import (MODE_BLOCK, POINT_BLOCK, _evaluate_modes,
 
 __all__ = ['GapStatic', 'prepare_gap_static', 'plane_incidences',
            'prepare_static_direct_adaptive', 'face_potential',
-           'radial_tables']
+           'radial_tables', 'ApertureGapStatic',
+           'prepare_aperture_gap_static']
+
+#: Parities of the wall images: 'electric' (current and charge on metal:
+#: charges DD, x ND, y DN) or 'magnetic' (magnetic current of an
+#: aperture: charges NN, x DN, y ND), as in static_images.
+PARITIES = ('electric', 'magnetic')
 
 #: Nodes of the radial tables per smallest vertical offset (cubic Hermite
 #: interpolation: relative error about 1e-10).
@@ -188,9 +194,10 @@ def _full_incidence(mesh, extra_incidence):
 
 def prepare_static_images_adaptive(mesh, dim_x, dim_y, num_threads,
                                    image_tolerance=1e-8,
-                                   extra_incidence=None, **options):
+                                   extra_incidence=None, parity='electric',
+                                   **options):
     """Side-wall image kernels of a TriMesh, as
-    static_images.prepare_static_images (electric parity), with the
+    static_images.prepare_static_images, with the
     near-wall corrections by the adaptive rule: for the faces close to a
     wall the images in the eight cells around the box are integrated by
     offset_face_moments instead of the 7-point outer rule. A face in
@@ -198,12 +205,13 @@ def prepare_static_images_adaptive(mesh, dim_x, dim_y, num_threads,
     differ there as on adjacent faces of the plane."""
     num_threads = kernels._check_num_threads(num_threads)
     images = prepare_static_images(
-        mesh, dim_x, dim_y, 'electric', num_threads, image_tolerance,
+        mesh, dim_x, dim_y, parity, num_threads, image_tolerance,
         extra_incidence=extra_incidence, _near_wall='off')
     start = time.perf_counter()
     plane = _plane_geometry(mesh, _full_incidence(mesh, extra_incidence)[0])
     charge, vector = _near_wall(plane, plane, np.zeros(1), np.ones(1),
-                                dim_x, dim_y, num_threads, True, options)
+                                dim_x, dim_y, num_threads, True, options,
+                                parity)
     images.I[...] += charge
     images.V[...] += vector
     images.timings['near_wall_seconds'] = time.perf_counter()-start
@@ -296,10 +304,15 @@ def _mirrored(triangles, cell, dim_x, dim_y):
 
 
 def _near_wall(plane_t, plane_s, offsets, weights, dim_x, dim_y,
-               num_threads, vector, options):
+               num_threads, vector, options, parity='electric'):
     """Corrections of the wall images nearest to the cavity: accurate face
     integrals minus the 7-by-7 point rule that the lattice kernel applies
-    to them, for the faces within reach of a wall. (charge, vector)."""
+    to them, for the faces within reach of a wall. (charge, vector).
+
+    The image of a basis function is its mirror image, times sx sy for
+    the electric parity (the component of the current along a wall is
+    reversed in it) and times 1 for the magnetic one (the component
+    across it is)."""
     far_factor = options.get('far_factor', kernels.OFFSET_FAR_FACTOR)
     size = max(np.ptp(plane.triangles, axis=1).max()
                for plane in (plane_t, plane_s))
@@ -333,15 +346,15 @@ def _near_wall(plane_t, plane_s, offsets, weights, dim_x, dim_y,
             plane_t.triangles[rows], images, offsets, weights, num_threads,
             **point_rule)
         delta = [a-b for a, b in zip(accurate, sampled)]
-        parity = sx*sy
+        sign = sx*sy if parity == 'electric' else 1.0
         areas = np.outer(plane_t.areas[rows], plane_s.areas[columns])
-        charge += parity*_congruence(plane_t.incidence[rows], delta[0]/areas,
-                                     plane_s.incidence[columns])
+        charge += sign*_congruence(plane_t.incidence[rows], delta[0]/areas,
+                                   plane_s.incidence[columns])
         if vector:
             sub_t = _restricted(plane_t, rows)
             sub_s = _restricted(plane_s, columns)
-            current += parity*_vector_from_moments(sub_t, sub_s, delta,
-                                                   mirror=(sx, sy))
+            current += sign*_vector_from_moments(sub_t, sub_s, delta,
+                                                 mirror=(sx, sy))
     return charge, current
 
 
@@ -355,8 +368,9 @@ def _restricted(plane, faces):
 
 
 def _lattice(plane_t, plane_s, offsets, weights, dim_x, dim_y, ewald,
-             num_threads, vector):
+             num_threads, vector, parity='electric'):
     """Real-space lattice and reciprocal parts on the 7-point samples."""
+    magnetic = parity == 'magnetic'
     quad_t, quad_s = plane_t.quadrature, plane_s.quadrature
     xy_t = np.ascontiguousarray(quad_t.points[:, :2])
     xy_s = np.ascontiguousarray(quad_s.points[:, :2])
@@ -372,19 +386,23 @@ def _lattice(plane_t, plane_s, offsets, weights, dim_x, dim_y, ewald,
     Q_t, Fx_t, Fy_t = quad_t.Q.tocsr(), quad_t.Fx.tocsr(), quad_t.Fy.tocsr()
     for first in range(0, quad_t.num_points, POINT_BLOCK):
         rows = slice(first, min(first+POINT_BLOCK, quad_t.num_points))
-        Kdd, Knd, Kdn = kernels.evaluate_offset_lattice_block(
+        Kdd, Knd, Kdn, Knn = kernels.evaluate_offset_lattice_block(
             xy_t[rows], xy_s, dim_x, dim_y, images['p'], images['q'],
             images['sx'], images['sy'], step, direct_table, image_table,
             num_threads)
-        charge += _congruence(Q_t[rows], Kdd, quad_s.Q)
+        Kcharge, Kx, Ky = (Knn, Kdn, Knd) if magnetic else (Kdd, Knd, Kdn)
+        charge += _congruence(Q_t[rows], Kcharge, quad_s.Q)
         if vector:
-            current += _congruence(Fx_t[rows], Knd, quad_s.Fx)
-            current += _congruence(Fy_t[rows], Kdn, quad_s.Fy)
-    # Reciprocal space.
-    parts = [('dd', ewald.dd_modes, quad_t.Q, quad_s.Q, charge)]
+            current += _congruence(Fx_t[rows], Kx, quad_s.Fx)
+            current += _congruence(Fy_t[rows], Ky, quad_s.Fy)
+    # Reciprocal space (the uniform mode of the magnetic charges is left
+    # out: the charge of an RWG sums to zero).
+    names = ('nn', 'dn', 'nd') if magnetic else ('dd', 'nd', 'dn')
+    families = [(name, getattr(ewald, name+'_modes')) for name in names]
+    parts = [(*families[0], quad_t.Q, quad_s.Q, charge)]
     if vector:
-        parts += [('nd', ewald.nd_modes, quad_t.Fx, quad_s.Fx, current),
-                  ('dn', ewald.dn_modes, quad_t.Fy, quad_s.Fy, current)]
+        parts += [(*families[1], quad_t.Fx, quad_s.Fx, current),
+                  (*families[2], quad_t.Fy, quad_s.Fy, current)]
     for parity, modes, samples_t, samples_s, target in parts:
         g = np.hypot(modes.gx, modes.gy)
         spectrum = sum(weight*screened_spectrum(g, eta, offset)
@@ -401,7 +419,7 @@ def _lattice(plane_t, plane_s, offsets, weights, dim_x, dim_y, ewald,
 
 
 def _pair_kernels(plane_t, plane_s, offsets, weights, dim_x, dim_y, ewald,
-                  num_threads, vector, options):
+                  num_threads, vector, options, parity='electric'):
     """(charge, vector) kernels of an ordered pair of planes, real
     weights, with the outer triangle of the direct cell on plane_t."""
     moments = kernels.offset_face_moments(
@@ -413,9 +431,9 @@ def _pair_kernels(plane_t, plane_s, offsets, weights, dim_x, dim_y, ewald,
     current = (_vector_from_moments(plane_t, plane_s, moments) if vector
                else None)
     for part in (_lattice(plane_t, plane_s, offsets, weights, dim_x, dim_y,
-                          ewald, num_threads, vector),
+                          ewald, num_threads, vector, parity),
                  _near_wall(plane_t, plane_s, offsets, weights, dim_x, dim_y,
-                            num_threads, vector, options)):
+                            num_threads, vector, options, parity)):
         charge += part[0]
         if vector:
             current += part[1]
@@ -483,3 +501,71 @@ def prepare_gap_static(meshes, incidences, dim_x, dim_y, images, num_threads,
     timings['vector_seconds'] = time.perf_counter()-start
     return GapStatic(charge=charge, vector=vector, images=images,
                      ewald=ewald, timings=timings)
+
+
+# --- apertures of two metal planes ------------------------------------------
+
+@dataclass(frozen=True)
+class ApertureGapStatic:
+    """Static kernels of the apertures of two metal planes across a gap,
+    vacuum units, summed over the z images with their weights.
+
+    charge[(p, q)], vector[(p, q)]: <div f, div f/R> and <f, f/R> over
+    the RWGs of planes p and q, without 1/(4 pi eps0) and mu0/(4 pi), with
+    the wall images of the magnetic parity. For p = q the z images only
+    (the direct term is the single-plane static completion). A plane
+    without apertures has no entries.
+    """
+    charge: dict
+    vector: dict
+    images: object              # ApertureGapImages
+    ewald: object               # EwaldData
+    timings: dict = field(default_factory=dict)
+
+
+def prepare_aperture_gap_static(meshes, dim_x, dim_y, images, num_threads,
+                                image_tolerance=1e-8, _alpha=None,
+                                **options):
+    """Static kernels of the apertures of two metal planes across a gap.
+
+    meshes: the aperture TriMesh of plane 0 (lower) and of plane 1, None
+    for a plane without apertures; images: ApertureGapImages of the gap;
+    options: far_factor, refinement, coplanar_depth of
+    kernels.offset_face_moments. Private option _alpha: Ewald splitting
+    parameter (default that of static_images).
+    """
+    num_threads = kernels._check_num_threads(num_threads)
+    if len(meshes) != 2 or all(mesh is None for mesh in meshes):
+        raise ValueError('InvalidPlanes: two planes are required, at least '
+                         'one with apertures.')
+    timings = {}
+    start = time.perf_counter()
+    planes = [None if mesh is None else _plane_geometry(mesh)
+              for mesh in meshes]
+    xy = np.vstack([plane.quadrature.points[:, :2] for plane in planes
+                    if plane is not None])
+    ewald = prepare_ewald_data(xy, dim_x, dim_y, image_tolerance, _alpha)
+    timings['setup_seconds'] = time.perf_counter()-start
+    charge, vector = {}, {}
+    for p, q in _PAIRS:
+        if planes[p] is None or planes[q] is None:
+            continue
+        start = time.perf_counter()
+        offsets = images.cross_offsets if p != q else images.same_offsets
+        if offsets.size == 0:
+            shape = (planes[p].num_bases, planes[q].num_bases)
+            charge[(p, q)], vector[(p, q)] = np.zeros(shape), np.zeros(shape)
+            continue
+        weights = np.full(offsets.size, float(images.weight))
+
+        def kernels_of(target, source):
+            return _pair_kernels(planes[target], planes[source], offsets,
+                                 weights, dim_x, dim_y, ewald, num_threads,
+                                 True, options, 'magnetic')
+        forward = kernels_of(p, q)
+        backward = forward if p == q else kernels_of(q, p)
+        charge[(p, q)] = 0.5*(forward[0]+backward[0].T)
+        vector[(p, q)] = 0.5*(forward[1]+backward[1].T)
+        timings[f'pair_{p}{q}_seconds'] = time.perf_counter()-start
+    return ApertureGapStatic(charge=charge, vector=vector, images=images,
+                             ewald=ewald, timings=timings)

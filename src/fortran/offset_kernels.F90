@@ -230,15 +230,15 @@ deallocate(g_t,g_s,r_t,r_s,s_t,s_s,p_t,p_s,w_t,w_s)
 end subroutine offset_face_moments
 
 ! ******************* radial lattice kernel on point samples *******************
-! kdd, knd, kdn(target, source) = D(rho) + sum over the images of
-! parity*F(rho_image), parities sx*sy, sy, sx as in
+! kdd, knd, kdn, knn(target, source) = D(rho) + sum over the images of
+! parity*F(rho_image), parities sx*sy, sy, sx, 1 as in
 ! evaluate_static_ewald_real_block_openmp. D and F are radial functions
 ! given on the grid rho_m = (m-1)*step by value and slope (cubic Hermite
 ! interpolation): direct_table(2,n_direct), image_table(2,n_image). Both
 ! vanish beyond their grids.
 subroutine evaluate_offset_lattice_block(xy_t,n_t,xy_s,n_s,dim_x,dim_y, &
         image_p,image_q,image_sx,image_sy,n_images,step,direct_table, &
-        n_direct,image_table,n_image,n_threads,kdd,knd,kdn)
+        n_direct,image_table,n_image,n_threads,kdd,knd,kdn,knn)
     implicit none
     integer, intent(in) :: n_t, n_s, n_images, n_direct, n_image, n_threads
     real(8), intent(in) :: xy_t(2,n_t), xy_s(2,n_s), dim_x, dim_y, step
@@ -246,14 +246,15 @@ subroutine evaluate_offset_lattice_block(xy_t,n_t,xy_s,n_s,dim_x,dim_y, &
     real(8), intent(in) :: image_sx(n_images), image_sy(n_images)
     real(8), intent(in) :: direct_table(2,n_direct), image_table(2,n_image)
     real(8), intent(out) :: kdd(n_t,n_s), knd(n_t,n_s), kdn(n_t,n_s)
+    real(8), intent(out) :: knn(n_t,n_s)
     integer :: target, source, image_index
-    real(8) :: dx, dy, value, dd_value, nd_value, dn_value
+    real(8) :: dx, dy, value, dd_value, nd_value, dn_value, nn_value
     real(8), external :: offset_table_value
 
     if (n_threads > 0) call omp_set_num_threads(n_threads)
 !$omp parallel do collapse(2) schedule(static) default(shared) &
 !$omp private(target,source,image_index,dx,dy,value,dd_value,nd_value, &
-!$omp dn_value)
+!$omp dn_value,nn_value)
     do source = 1,n_s
         do target = 1,n_t
             dx = xy_t(1,target)-xy_s(1,source)
@@ -263,6 +264,7 @@ subroutine evaluate_offset_lattice_block(xy_t,n_t,xy_s,n_s,dim_x,dim_y, &
             dd_value = value
             nd_value = value
             dn_value = value
+            nn_value = value
             do image_index = 1,n_images
                 dx = xy_t(1,target) &
                     -(2.0d0*image_p(image_index)*dim_x &
@@ -276,10 +278,12 @@ subroutine evaluate_offset_lattice_block(xy_t,n_t,xy_s,n_s,dim_x,dim_y, &
                     +image_sx(image_index)*image_sy(image_index)*value
                 nd_value = nd_value+image_sy(image_index)*value
                 dn_value = dn_value+image_sx(image_index)*value
+                nn_value = nn_value+value
             end do
             kdd(target,source) = dd_value
             knd(target,source) = nd_value
             kdn(target,source) = dn_value
+            knn(target,source) = nn_value
         end do
     end do
 !$omp end parallel do

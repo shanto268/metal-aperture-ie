@@ -71,7 +71,7 @@ module ie_c_bindings
     subroutine evaluate_offset_lattice_block(xy_t, n_t, xy_s, n_s, dim_x, &
         dim_y, image_p, image_q, image_sx, image_sy, n_images, step, &
         direct_table, n_direct, image_table, n_image, n_threads, kdd, knd, &
-        kdn)
+        kdn, knn)
       import :: c_int, c_double
       integer(c_int), intent(in) :: n_t, n_s, n_images, n_direct, n_image
       integer(c_int), intent(in) :: n_threads
@@ -82,7 +82,7 @@ module ie_c_bindings
       real(c_double), intent(in) :: direct_table(2, n_direct)
       real(c_double), intent(in) :: image_table(2, n_image)
       real(c_double), intent(out) :: kdd(n_t, n_s), knd(n_t, n_s)
-      real(c_double), intent(out) :: kdn(n_t, n_s)
+      real(c_double), intent(out) :: kdn(n_t, n_s), knn(n_t, n_s)
     end subroutine evaluate_offset_lattice_block
   end interface
 
@@ -172,7 +172,7 @@ contains
   subroutine ie_evaluate_offset_lattice_block(xy_t, n_t, xy_s, n_s, dim_x, &
       dim_y, image_p, image_q, image_sx, image_sy, n_images, step, &
       direct_table, n_direct, image_table, n_image, n_threads, kdd, knd, &
-      kdn) bind(C, name="ie_evaluate_offset_lattice_block")
+      kdn, knn) bind(C, name="ie_evaluate_offset_lattice_block")
     integer(c_int), value, intent(in) :: n_t, n_s, n_images, n_direct
     integer(c_int), value, intent(in) :: n_image, n_threads
     real(c_double), value, intent(in) :: dim_x, dim_y, step
@@ -182,9 +182,9 @@ contains
     real(c_double), intent(in) :: direct_table(2, n_direct)
     real(c_double), intent(in) :: image_table(2, n_image)
     real(c_double), intent(out) :: kdd(n_t, n_s), knd(n_t, n_s)
-    real(c_double), intent(out) :: kdn(n_t, n_s)
+    real(c_double), intent(out) :: kdn(n_t, n_s), knn(n_t, n_s)
     call evaluate_offset_lattice_block(xy_t, n_t, xy_s, n_s, dim_x, dim_y, &
         image_p, image_q, image_sx, image_sy, n_images, step, direct_table, &
-        n_direct, image_table, n_image, n_threads, kdd, knd, kdn)
+        n_direct, image_table, n_image, n_threads, kdd, knd, kdn, knn)
   end subroutine ie_evaluate_offset_lattice_block
 end module ie_c_bindings
