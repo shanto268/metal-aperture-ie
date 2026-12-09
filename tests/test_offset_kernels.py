@@ -168,7 +168,8 @@ def _lattice_reference(xy_t, xy_s, images, direct, image):
     a, b = BOX
     delta = xy_t[:, None, :]-xy_s[None, :, :]
     base = direct(np.hypot(delta[..., 0], delta[..., 1]))
-    out = {'dd': base.copy(), 'nd': base.copy(), 'dn': base.copy()}
+    out = {'dd': base.copy(), 'nd': base.copy(), 'dn': base.copy(),
+           'nn': base.copy()}
     for p, q, sx, sy in images.T:
         dx = xy_t[:, None, 0]-(2*p*a+sx*xy_s[None, :, 0])
         dy = xy_t[:, None, 1]-(2*q*b+sy*xy_s[None, :, 1])
@@ -176,6 +177,7 @@ def _lattice_reference(xy_t, xy_s, images, direct, image):
         out['dd'] += sx*sy*value
         out['nd'] += sy*value
         out['dn'] += sx*value
+        out['nn'] += value
     return out
 
 
@@ -201,14 +203,16 @@ def test_lattice_block_matches_direct_sum():
     def image_slope(r):
         return -2*r/(4*scale)**2*np.exp(-(r/(4*scale))**2)
 
-    Kdd, Knd, Kdn = kernels.evaluate_offset_lattice_block(
+    Kdd, Knd, Kdn, Knn = kernels.evaluate_offset_lattice_block(
         xy_t, xy_s, BOX[0], BOX[1], *images, step,
         _table(direct, direct_slope, step, count),
         _table(image, image_slope, step, count), 2)
     expected = _lattice_reference(xy_t, xy_s, images, direct, image)
-    for got, name in ((Kdd, 'dd'), (Knd, 'nd'), (Kdn, 'dn')):
+    for got, name in ((Kdd, 'dd'), (Knd, 'nd'), (Kdn, 'dn'), (Knn, 'nn')):
         assert got.shape == (7, 9)
         np.testing.assert_allclose(got, expected[name], rtol=0, atol=2e-10)
+    # The four parities are different kernels.
+    assert np.abs(Knn-Kdd).max() > 1e-3 and np.abs(Knn-Knd).max() > 1e-3
 
 
 def test_lattice_block_vanishes_beyond_the_image_table():
@@ -227,7 +231,7 @@ def test_lattice_block_vanishes_beyond_the_image_table():
     def one(r):
         return np.ones_like(r)
 
-    Kdd, Knd, Kdn = kernels.evaluate_offset_lattice_block(
+    Kdd, Knd, Kdn, Knn = kernels.evaluate_offset_lattice_block(
         xy_t, xy_s, BOX[0], BOX[1], *images, step,
         _table(zero, zero, step, count_direct),
         _table(one, zero, step, count_image), 1)
@@ -237,6 +241,7 @@ def test_lattice_block_vanishes_beyond_the_image_table():
     np.testing.assert_allclose(Kdd, expected['dd'], rtol=0, atol=1e-12)
     np.testing.assert_allclose(Knd, expected['nd'], rtol=0, atol=1e-12)
     np.testing.assert_allclose(Kdn, expected['dn'], rtol=0, atol=1e-12)
+    np.testing.assert_allclose(Knn, expected['nn'], rtol=0, atol=1e-12)
     assert np.abs(expected['nd']).max() >= 1    # some images are in range
 
 
